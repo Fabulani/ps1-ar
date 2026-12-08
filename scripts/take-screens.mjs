@@ -1,4 +1,4 @@
-// Re-takes the face screenshots in docs/screens/ (face-128.png, face-256.png, face-off.png) from a production build.
+// Re-takes the face screenshots in docs/assets/screens/ (face-128.png, face-256.png, face-off.png) from a production build.
 // Usage: npm run build && npm run screens   (needs the Chromium that Playwright already has installed)
 //
 // The face is the looped fixture tests/fixtures/face.y4m played by Chromium's fake camera, tracked on the CPU delegate
@@ -9,7 +9,7 @@ import { chromium } from '@playwright/test';
 import { preview } from 'vite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = path.join(ROOT, 'docs/screens');
+const OUT = path.join(ROOT, 'docs/assets/screens');
 const FIXTURE = path.join(ROOT, 'tests/fixtures/face.y4m');
 
 const SHOTS = [
@@ -42,7 +42,7 @@ try {
     await page.waitForFunction((n) => globalThis.__ps1.face.bakes > n + 1, bakes, { timeout: 30_000 });
     await page.addStyleTag({ content: '.lil-gui { display: none !important }' });
     await page.screenshot({ path: path.join(OUT, `${shot.name}.png`) });
-    console.log(`wrote docs/screens/${shot.name}.png`);
+    console.log(`wrote docs/assets/screens/${shot.name}.png`);
     await context.close();
   }
 } finally {

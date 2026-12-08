@@ -1,181 +1,73 @@
 # ps1-ar
 
-Mobile-first web app that renders the camera feed and your face as a PS1-style 3D model.
+Phone-browser AR that re-renders the camera feed as a 1990s PlayStation game: low resolution, 15-bit colour, dithering, snapping vertices and warping textures. MediaPipe tracks the face; the face becomes a live low-poly PS1 mesh with a baked texture, also shown as a rotating 3D head. Every shader is hand-written GLSL. A frame-time overlay and CSV benchmark runs measure the cost on real devices.
 
-## Develop
+Demo: https://fabulani.github.io/ps1-ar/
+
+## Quickstart
+
+1. Open the demo on a phone (Android Chrome or iOS Safari). Allow the camera.
+2. Panel (top left) toggles each PS1 artefact. Keys on desktop: `P` pixels, `N` nearest, `D` dither, `C` colour levels, `V` vertex snap, `A` affine, `M` swap model view, `T` perf overlay.
+3. Tap the square (top right) to swap camera and 3D head view.
+
+| URL param | Effect |
+|---|---|
+| `?preset=authentic\|custom` | Authentic PS1 values or tuned defaults (default `custom`) |
+| `?view=model` | Start with the 3D head full screen |
+| `?inset=0` | Hide the model inset |
+| `?perf=1` | Show the frame-time overlay |
+| `?source=replay` | Play the fixed replay clip instead of the camera (benchmarks) |
+| `?source=pattern` | Animated test pattern, no camera |
+| `?delegate=cpu` | Face tracking on CPU |
+
+Full parameter list: [docs/RENDERING.md](docs/RENDERING.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Build
+
+Node version: `.nvmrc` (CI uses it).
 
 ```sh
-npm install
-npm run dev
+npm ci
+npm run dev      # Vite dev server; open the https LAN URL on a phone, accept the self-signed cert
+npm run build    # typecheck + production build into dist/
+npm run preview  # serve dist/
 ```
 
-Open the https LAN URL printed by Vite on your phone and accept the self-signed certificate.
+MediaPipe wasm and model are self-hosted: `npm run assets` copies/downloads them into `public/mediapipe/` (git-ignored); runs automatically before `dev`, `build` and e2e.
 
-## Use
+### Tests
 
-The camera feed (front camera, mirrored selfie view) is rendered through a PS1-style pipeline: a low-res
-render target (whole-number pixel factor), nearest upscale, 4x4 Bayer dither and colour-level quantising.
+```sh
+npm run lint && npm run typecheck
+npm test                    # unit (Vitest)
+npm run test:e2e            # end-to-end (Playwright, headless Chromium, fake camera)
+npm run test:e2e:tracking   # face-tracking e2e only
+```
 
-- The look is 240 rows, nearest upscale, dither, 32 colour levels (15-bit colour), vertex snap and fully affine texture
-  mapping, in one of two presets (see "Presets" below). Each part can be switched on and off on its own, to show every
-  artefact separately: panel (top right) and keyboard `P` pixels, `N` nearest, `D` dither, `C` colour levels, `V` vertex snap,
-  `A` affine, plus the `rows`, `levels` and `snap grid` sliders.
-- URL parameters: `?source=pattern` uses a built-in animated test pattern instead of the camera;
-  `?pattern=flat&grey=128` / `?pattern=ramp` give deterministic inputs; the look parts can be set up front with
-  `?pixelate=0`, `?nearest=0`, `?dither=0`, `?colorReduce=0`, `?vertexSnap=0` (1/0, on/off, true/false), `?affine=0..1`,
-  `?rows=60`, `?snapRows=30..240` and `?levels=8` (for example `?pixelate=0&nearest=0&dither=0&colorReduce=0&vertexSnap=0&affine=0` turns every part
-  off); `?preset=authentic|custom` picks the starting look (the per-part parameters override it); `?delegate=cpu` runs face
-  tracking on the CPU only; `?inset=0|1` and `?view=camera|model` set up the model view (see "The model view").
-  `window.__ps1` exposes `{ ready, webgl2, source, lowRes, factor, parts, preset, gpu, face, view, inset }` for debugging.
+Details: [docs/TESTING.md](docs/TESTING.md).
 
-## Presets
+## Architecture
 
-The dropdown at the top of the panel (and `?preset=authentic` / `?preset=custom`) sets every value a preset covers, the
-look parts and the face options alike; any control can be changed afterwards, and the dropdown keeps showing the last
-preset picked. The default is custom-ps1.
+| Module | Role |
+|---|---|
+| `src/input` | Frame sources: camera, test pattern, replay clip |
+| `src/tracking` | MediaPipe FaceLandmarker, decoupled cadence, One Euro smoothing |
+| `src/face` | Decimated face mesh, texture atlas bake, 3D head model |
+| `src/render` | Low-res pipeline, PS1 material and shaders, views and inset |
+| `src/psx` | Look parts and presets |
+| `src/perf` | Frame probes, overlay, benchmark runs, CSV export |
+| `src/ui` | Control panel and keys |
 
-| | authentic-ps1 | custom-ps1 (default) |
-|---|---|---|
-| Pixelate, rows, nearest, dither | on, 240, on, on | same |
-| Colour levels | 32 (15-bit) | same |
-| Vertex snap | on, grid of 240 rows (`snapRows`): one pixel, as on the GTE at 320 x 240 | on, grid of 120 rows |
-| Affine texture mapping | 1 | same |
-| Face detail, flat shading, lighting | low, on, on (headlight, floor 0.9) | same |
-| Posterise atlas | on, 16 levels | same |
-| Atlas size | 128 | 256 |
+- [Architecture](docs/ARCHITECTURE.md): module map, per-frame data flow
+- [Rendering](docs/RENDERING.md): PS1 pipeline, material, presets, views
+- [Tracking](docs/TRACKING.md): face tracking, mesh, atlas, head model
+- [Performance](docs/PERFORMANCE.md): overlay, metrics, benchmark runs, replay
+- [Testing](docs/TESTING.md): unit, e2e, fixtures, CI
 
-Smoothing, tracking Hz, show mesh and the depth scale are not part of a preset. custom-ps1 differs in two places. A
-one-pixel snap hides inside the pixelation (a vertex moves by at most half a pixel, which the nearest upscale makes hard to
-see), so custom snaps to a coarser grid, and the jitter is visible. And a 256 texel atlas is sharper up close, where the
-128 texel one is softer.
+## Dev logs
 
-## Replay mode
-
-`?source=replay` plays a fixed face video instead of the live camera, so benchmarks run the same input on every device. It is
-mirrored, tracked and textured exactly like the selfie camera. The clip lives in `public/replay/` as `face.webm` (with an optional
-`face.mp4` for Safari); it is the author's own recording and is added separately, so the folder holds only a `.gitkeep` until then.
-`?replay=<url>` overrides the clip (same-origin or relative URLs only). A missing clip shows "Replay clip not found". From the
-console, `window.__replay.restart()` seeks to the first frame and keeps playing. The e2e clip is `tests/fixtures/replay.webm`,
-built from the face fixture by `scripts/make-replay-fixture.sh` (needs ffmpeg).
-
-## The face
-
-The front camera's face is tracked with MediaPipe's Face Landmarker and drawn as a low-poly PS1-style mesh on top of the
-camera picture (the pattern source has no face, so there is no mesh there).
-
-| Pattern source | Face, mesh on (atlas 256, default) | Face, mesh on (atlas 128) | Face, mesh off |
-|---|---|---|---|
-| ![pattern](docs/screens/pattern.png) | ![face with the PS1 mesh, 256 px atlas](docs/screens/face-256.png) | ![face with the PS1 mesh, 128 px atlas](docs/screens/face-128.png) | ![face, camera only](docs/screens/face-off.png) |
-
-- Topology: `src/face/ps1Face.ts` has two decimated faces, generated by `npm run gen:ps1-face` from the canonical face model: "low"
-  (62 of the 468 landmarks, 104 triangles, the default) and "mid" (159 landmarks, 280 triangles). Both keep the face oval (every
-  other point for "low"), eyes, brows, nose and lips and are Delaunay-triangulated in the canonical frontal plane with no angle
-  below 15 degrees; the panel's "detail" switch rebuilds the geometry and disposes the old GPU buffers.
-- UVs: planar front unwrap (`src/face/planarUv.ts`): the canonical frontal x, y of each landmark, scaled uniformly into [0, 1]
-  with a small margin, so the atlas is the upright picture. (The canonical MediaPipe UVs are already a front-like unwrap; the
-  planar one gives the eyes, nose and mouth about 1.25x their atlas area, not more.)
-- Placement: `src/face/faceGeometry.ts` puts every vertex on the viewing ray through its landmark, so the mesh is glued to
-  the face in the picture (cover-fit crop and selfie mirror included); the landmark's relative depth only sets the distance
-  along that ray, which gives the perspective variation the affine texture warp needs and the normals for the lighting.
-- Texture: the camera pixels under the face are baked into a small atlas (`src/face/FaceAtlas.ts`, 64/128/256 px, default 256)
-  every time a new tracking result arrives, optionally posterised to N levels per channel during the bake (default 16, 4..32).
-  The mesh (`src/render/Ps1Material.ts`, `src/render/shaders/ps1.*.glsl`) reads it nearest-sampled, with vertex snap to a
-  snap grid of its own (V; `snapRows` rows, default 120, 30..240, the columns follow the aspect, so it can be coarser than the
-  render pixels and the jitter shows), affine texture mapping (A) and a headlight. The maths is mirrored in
-  `src/render/ps1Math.ts`, which the shader pixel tests use as reference.
-- Lighting is a headlight (the light sits on the view axis, `toLight = (0, 0, 1)`), because the baked photo already holds the real
-  shadows (under the nose, beside the nostrils) and a light from above darkened those facets a second time. It is normalised:
-  a surface facing the camera, and anything within about 60 degrees of it, keeps exactly the picture's brightness; only
-  steeper, grazing surfaces fall towards a floor of 0.9, so the face is never a dark mask. It is
-  flat shaded by default (one light term per triangle, from the screen-space derivatives of the view position in the fragment
-  shader: no extra vertices, no per-face normals to upload); switch it off for smooth Gouraud shading.
-- Panel folder "face": show mesh, detail (low/mid), lighting, flat shading, posterise atlas and levels, atlas size, depth
-  scale, smoothing, tracking Hz.
-- Affine texture warp is subtle on a frontal live face (small, nearly flat triangles and a soft photo texture) and shows clearly
-  when the triangles are strongly tilted.
-- Test page: `?test=ps1mesh` draws known meshes through the PS1 material without a camera (`window.__ps1mesh`); used by
-  `tests/e2e/ps1mesh.spec.ts`.
-
-## The model view
-
-A small 3D model view sits in the top right corner of the picture, a square about a third of the screen's short side with a
-light frame. The camera is the main picture and the model is in the inset, which orbits it at 20 degrees per second against a
-dark background (until the real model is in, a low-poly stand-in is shown). It is drawn into the same low-res target as the
-camera, so it gets the same pixelation, vertex snap, dither and colour levels.
-
-- **Tap the inset, or press `M`, to swap the views**: the model fills the screen and the camera goes into the inset. Tap again
-  (or `M`) to swap back. A tap is a touch or click that stays within a few pixels.
-- The panel (now top left, so it does not cover the inset) has a "model inset" checkbox, on by default. Off, there is no
-  inset and the model is not rendered at all.
-- `?view=model` starts swapped, `?inset=0` starts without the inset. The pattern source and the test pages
-  (`?source=pattern`, `?test=ps1mesh`) start without it, so their pixels stay deterministic; add `?inset=1` to see it there.
-- `window.__ps1.view` is `'camera'` or `'model'`, `setView(v)` changes it, and `inset` is the rect in low-res pixels (origin
-  bottom-left) and in css pixels (origin top-left), or `null` while the inset is off.
-
-## Performance and benchmarks
-
-**Overlay.** Key `T`, the "T overlay" checkbox in the panel's "perf" folder, or `?perf=1` (starts it on; it is off by default)
-shows a small monospace box at the bottom left, refreshed 4 times a second, over a rolling window of the last 300 frames:
-p50 / p95 in ms of `track` (the tracking step: detection, landmark filtering and mesh update; only frames where a detection ran
-count), `render cpu` (time spent in `pipeline.render`, i.e. submitting the GL commands), `gpu` (or `gpu n/a`) and `frame` (time
-between two animation frames); then `fps` (1000 / mean frame time), `track fps` (detections per second) and `drops`
-(dropped frames in the window), the timer mode, and a progress line during a run. Percentiles are nearest-rank (the value at
-rank ceil(p/100 * n) of the sorted samples, no interpolation).
-
-**Runs.** The "perf" folder has `run 15 s`, `run variants (60 s)`, `cancel` and a read-only progress line; the same are
-`window.__ps1.perf.run(seconds?)`, `runVariants(seconds?)` and `cancel()`. A run warms up for 2 s (not recorded), then records
-every frame for 15 s. The variants run records 4 x 15 s, each after its own 2 s warm-up (68 s in all): `rows240-track`,
-`rows480-track`, `rows240-notrack` and `rows480-notrack`. A variant sets `rows` (with pixelate on) and switches face tracking
-on or off ("off" skips detection altogether and hides the mesh); the original look settings and tracking state are put back
-when the run ends, is cancelled or fails. `rows` above the screen's height in pixels make no difference (the pixel factor stops at 1).
-`?benchSeconds=N` (0.1 to 600) sets the recording length of every run and variant and scales the warm-up down to `min(2, N/5)`
-seconds. When the source is `replay`, the clip restarts from its first frame at the start of every run and variant. For
-numbers that can be compared between devices use `?source=replay`: the live camera and `?source=pattern` have no face to
-track (pattern) or a different one every time (camera). When a run ends the CSV downloads as
-`ps1ar-run-<UTC timestamp>.csv` (`ps1ar-variants-...` for the variants) and stays in `window.__ps1.perf.lastCsv`;
-`window.__ps1.perf.stats`, `mode`, `running` and `progress` read the live state.
-
-**The CSV.** Comment lines (`# key: value`) first: date, user agent, screen size, devicePixelRatio, canvas css size, video
-resolution, low-res target size, preset, look parts (JSON), face options (JSON), tracking delegate (GPU / CPU / none),
-timer mode, source (camera, pattern or replay), variant, warm-up and duration, and for each variant its low-res size,
-tracking on/off and parts. Then the header row `variant,frame,t_ms,frame_ms,track_ms,render_cpu_ms,gpu_ms,detected,dropped` and one row per
-recorded frame (`track_ms` only where a detection ran, `gpu_ms` empty where no GPU time is available; `t_ms` counts from the first
-recorded frame of the variant). It ends with `# summary <variant> ...` lines: p50 / p95 / mean / n of each metric, then fps,
-tracking_fps, frames, drops and drop_pct. Everything but the data rows is a `#` comment, so a CSV reader that skips `#` lines gets a plain table.
-
-**Timer modes.** `gpu-timer`: GPU time of `pipeline.render` from `EXT_disjoint_timer_query_webgl2`, read a few frames late through
-a small pool of queries (a frame's `gpu_ms` fills in when its result arrives; results are discarded if the GPU reports a
-disjoint event, and a measurement is skipped if every query is still in flight). `cpu`: the extension is missing (Safari, some
-mobile browsers), so there is no GPU time; only `render cpu` is measured, which is the cost of submitting the work and not of
-executing it. `gl.finish()` is never called. The overlay and the CSV (`# timer_mode:`) say which mode was used.
-
-**Dropped.** A frame is dropped when its frame time is more than 1.5 x the median frame time of the rolling window (the median
-is refreshed every 8 frames; nothing is flagged before 5 frames are known, and a new variant starts with an empty window).
-It is a relative measure: a steady 30 fps counts as no drops, a stutter inside 60 fps does.
-
-## Assets
-
-MediaPipe's WebAssembly runtime and the Face Landmarker model are self-hosted (no CDN at runtime) under
-`public/mediapipe/`, which is git-ignored. `npm run assets` (`scripts/fetch-mediapipe-assets.mjs`) fills it: it copies
-`node_modules/@mediapipe/tasks-vision/wasm/*` (about 29 MB) and downloads `face_landmarker.task` (3.6 MB, size and SHA-256
-checked); it skips files that are already present, and runs automatically before `dev`, `build` and `test:e2e`, so CI and the
-Pages deploy get the files from a plain `npm ci && npm run build`. Paths use `import.meta.env.BASE_URL`, so they work under
-`/ps1-ar/`. `src/face/canonicalFace.ts` (the canonical face mesh) is generated and committed; regenerate it with
-`npm run gen:face`; `src/face/ps1Face.ts` (the decimated topologies derived from it) likewise with `npm run gen:ps1-face`. The face screenshots in
-`docs/screens/` are re-taken with `npm run build && npm run screens`.
-Licences and sources of third-party material: `THIRD_PARTY.md`.
-
-The tracking debug page is at `debug/tracking.html` (`?delegate=cpu`, `?hz=30`, `?smooth=0`); it draws the landmarks over
-the camera and exposes `window.__track`.
+Development notes, the reasoning behind some decisions, and performance profiling: [docs/DEVLOG.md](docs/DEVLOG.md).
 
 ## Credits
 
-Look conventions follow the author's psx-filter Godot add-on.
-
-## Test
-
-```sh
-npm test            # unit tests (Vitest)
-npm run test:e2e    # end-to-end tests (Playwright: smoke, camera, shader pixel tests, PS1 mesh material, face mesh, model view, perf overlay and benchmarks; builds and serves the app)
-npm run test:e2e:tracking   # only the face-tracking e2e, on its own port and build directory (fake camera plays tests/fixtures/face.y4m)
-```
+Look conventions follow the author's psx-filter Godot add-on. Third-party material and licences: [THIRD_PARTY.md](THIRD_PARTY.md).
