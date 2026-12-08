@@ -1,4 +1,5 @@
 import type { SourceKind } from './config';
+import type { FaceDetail } from './face/ps1Face';
 import type { PsxParts } from './psx/parts';
 
 /** Debug / test surface exposed as `window.__ps1`. */
@@ -11,6 +12,8 @@ export interface Ps1Debug {
   /** Screen pixels per low-res pixel (1 when pixelate is off). */
   readonly factor: number;
   readonly parts: PsxParts;
+  /** three.js' live GPU resource counts (renderer.info.memory): a topology switch must not grow them. */
+  readonly gpu: { geometries: number; textures: number };
   setParts(p: Partial<PsxParts>): void;
   /** Render a frame and read the canvas back synchronously. RGBA, bottom-left origin, base64. */
   readPixels(): { width: number; height: number; base64: string };
@@ -22,6 +25,8 @@ export interface Ps1Debug {
 export interface FaceDebug {
   /** The mesh is drawn this frame (tracking has a face and "show mesh" is on). */
   readonly visible: boolean;
+  /** Topology in use ("low" / "mid"). */
+  readonly detail: FaceDetail;
   /** Triangles of the decimated face mesh. */
   readonly triangles: number;
   readonly vertices: number;
@@ -39,6 +44,8 @@ export interface FaceDebug {
   readonly atlasSize: number;
   /** NDC bounding box [minX, minY, maxX, maxY] of the mesh in the low-res target, or null without a face. */
   readonly bounds: [number, number, number, number] | null;
+  /** The baked atlas read back from the GPU: RGBA bytes (row 0 = bottom row), base64; `levels` is the posterise level count (256 = off). */
+  readAtlas(): { size: number; levels: number; base64: string };
   /** Failure of the tracker (asset load etc.), if any. */
   readonly error: string | null;
   /** Change the face options (the same ones as the "face" panel folder). */
@@ -48,6 +55,13 @@ export interface FaceDebug {
 export interface FaceOptions {
   showMesh: boolean;
   lighting: boolean;
+  /** Topology: "low" (about 100 triangles) or "mid" (280). */
+  detail: FaceDetail;
+  /** Flat shading (one light term per triangle) instead of Gouraud. */
+  flatShading: boolean;
+  /** Quantise the baked atlas colours to `posteriseLevels` per channel. */
+  posterise: boolean;
+  posteriseLevels: number;
   atlasSize: number;
   depthScale: number;
   smoothing: boolean;
@@ -70,13 +84,17 @@ export interface MeshTestSpec {
   atlasSize: number;
   /** RGBA bytes, row 0 = bottom row (v = 0). */
   atlasRgba: number[];
-  /** Gouraud lighting (default off). */
+  /** Lighting (default off). */
   lighting?: boolean;
+  /** Flat shading from the triangles' own normals instead of Gouraud from the vertex normals (default off). */
+  flat?: boolean;
 }
 
 export interface MeshTestApi {
   show(spec: MeshTestSpec): void;
   hide(): void;
+  /** View-space position of every vertex of the mesh shown last (what the vertex NDC and w were turned into). */
+  readonly view: [number, number, number][];
 }
 
 declare global {

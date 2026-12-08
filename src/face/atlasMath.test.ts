@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { PS1_FACE } from './ps1Face';
-import { ATLAS_OVERSCAN, atlasBakeVertices, uvToClip, videoTexCoords } from './atlasMath';
+import { FACE_DETAILS, PS1_FACES } from './ps1Face';
+import {
+  ATLAS_OVERSCAN,
+  atlasBakeVertices,
+  DEFAULT_POSTERISE_LEVELS,
+  POSTERISE_MAX,
+  POSTERISE_MIN,
+  posteriseByte,
+  posteriseLevels,
+  uvToClip,
+  videoTexCoords,
+} from './atlasMath';
 
 describe('uvToClip', () => {
   it('maps the unit UV square onto clip space: gl_Position = uv * 2 - 1', () => {
@@ -20,7 +30,8 @@ describe('uvToClip', () => {
   });
 });
 
-describe('videoTexCoords', () => {
+for (const detail of FACE_DETAILS) describe(`videoTexCoords, topology "${detail}"`, () => {
+  const PS1_FACE = PS1_FACES[detail];
   it('turns landmark x, y (y down) into texture coordinates (v up) of the unmirrored video, per chosen vertex', () => {
     const lm = new Float32Array(478 * 3);
     for (let i = 0; i < 468; i++) {
@@ -28,7 +39,7 @@ describe('videoTexCoords', () => {
       lm[i * 3 + 1] = 0.25 + i / 2000;
     }
     const out = new Float32Array(PS1_FACE.vertexCount * 2);
-    videoTexCoords(lm, out);
+    videoTexCoords(PS1_FACE, lm, out);
     for (let v = 0; v < PS1_FACE.vertexCount; v++) {
       const l = PS1_FACE.landmarkIndices[v]!;
       expect(out[v * 2]).toBeCloseTo(l / 1000, 6);
@@ -37,7 +48,8 @@ describe('videoTexCoords', () => {
   });
 });
 
-describe('atlasBakeVertices (overscan against rasterisation gaps)', () => {
+for (const detail of FACE_DETAILS) describe(`atlasBakeVertices (overscan against rasterisation gaps), topology "${detail}"`, () => {
+  const PS1_FACE = PS1_FACES[detail];
   const n = PS1_FACE.vertexCount;
   const video = new Float32Array(n * 2);
   // A rotated, scaled, shifted copy of the UVs plays the video coordinates: video = A * uv + b.
@@ -88,5 +100,38 @@ describe('atlasBakeVertices (overscan against rasterisation gaps)', () => {
       }
     }
     expect(moved).toBeCloseTo(ATLAS_OVERSCAN, 5);
+  });
+});
+
+describe('posterise (atlas colours quantised to N levels per channel during the bake)', () => {
+  it('has the documented range and default (16 levels, slider 4..32)', () => {
+    expect([POSTERISE_MIN, POSTERISE_MAX, DEFAULT_POSTERISE_LEVELS]).toEqual([4, 32, 16]);
+  });
+  it('uses 256 levels (every byte unchanged) when off, else the level count clamped to a whole number in 2..256', () => {
+    expect(posteriseLevels(false, 16)).toBe(256);
+    expect(posteriseLevels(true, 16)).toBe(16);
+    expect(posteriseLevels(true, 7.6)).toBe(8);
+    expect(posteriseLevels(true, 1)).toBe(2);
+    expect(posteriseLevels(true, 1000)).toBe(256);
+    expect(posteriseLevels(true, NaN)).toBe(DEFAULT_POSTERISE_LEVELS);
+  });
+  it('maps every byte onto the N-level grid round(k / (N - 1) * 255), to the nearest level', () => {
+    for (const n of [4, 16, 32]) {
+      const grid = Array.from({ length: n }, (_, k) => Math.round((k / (n - 1)) * 255));
+      const seen = new Set<number>();
+      for (let v = 0; v < 256; v++) {
+        const q = posteriseByte(v, n);
+        seen.add(q);
+        expect(grid, `${v} at ${n} levels -> ${q}`).toContain(q);
+        const nearest = Math.min(...grid.map((g) => Math.abs(g - v)));
+        expect(Math.abs(q - v), `${v} at ${n} levels`).toBeLessThanOrEqual(nearest + 1);
+      }
+      expect(seen.size).toBe(n); // every level is reached
+    }
+  });
+  it('is the identity at 256 levels and keeps black and white', () => {
+    for (let v = 0; v < 256; v++) expect(posteriseByte(v, 256)).toBe(v);
+    expect(posteriseByte(0, 4)).toBe(0);
+    expect(posteriseByte(255, 4)).toBe(255);
   });
 });

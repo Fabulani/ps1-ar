@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { Ps1Material } from '../render/Ps1Material';
 import type { Ps1Pipeline } from '../render/Ps1Pipeline';
-import { videoTexCoords } from './atlasMath';
+import { posteriseLevels, videoTexCoords } from './atlasMath';
 import { FaceAtlas, DEFAULT_ATLAS_SIZE } from './FaceAtlas';
-import { createFaceView, faceIndices, projectionTerms, updateFaceView } from './faceGeometry';
-import { PS1_FACE } from './ps1Face';
+import { createFaceView, faceIndices, projectionTerms, updateFaceView, type FaceView } from './faceGeometry';
+import { DEFAULT_FACE_DETAIL, PS1_FACES, type FaceDetail, type Ps1Face } from './ps1Face';
 
 export const DEFAULT_DEPTH_SCALE = 1.5;
 
 /**
  * The PS1 face: the decimated mesh in view space (glued to the camera picture by faceGeometry), textured with the
  * baked face atlas through the PS1 material. Feed it each new tracking result with {@link update} and clear it when the
- * face is lost; it hooks into the pipeline's `beforeScene` to rebuild the geometry (cheap: ~160 vertices) and re-bake the
- * atlas when needed, so it always follows the current cover-fit / mirror / camera aspect.
+ * face is lost; it hooks into the pipeline's `beforeScene` to rebuild the geometry (cheap: at most ~160 vertices) and
+ * re-bake the atlas when needed, so it always follows the current cover-fit / mirror / camera aspect. The topology
+ * ("detail") can be switched at any time; the geometry of the old one is disposed.
  */
 export class FaceMesh {
   readonly mesh: THREE.Mesh;
@@ -22,33 +23,40 @@ export class FaceMesh {
   depthScale = DEFAULT_DEPTH_SCALE;
 
   private readonly material = new Ps1Material();
-  private readonly geometry = new THREE.BufferGeometry();
-  private readonly view = createFaceView();
+  private geometry!: THREE.BufferGeometry;
+  private view!: FaceView;
   private readonly landmarks = new Float32Array(478 * 3);
-  private readonly videoUv = new Float32Array(PS1_FACE.vertexCount * 2);
+  private videoUv!: Float32Array;
   private hasFace = false;
   private geometryDirty = false;
   private bakeDue = false;
   private baked = false;
-  private mirror: boolean | null = null;
+  /** Winding of the index buffer of the current geometry (it is rewritten in place when the mirror flips). */
+  private indexMirror = false;
   private lastKey = '';
   private _bounds: [number, number, number, number] | null = null;
+  private _face: Ps1Face;
   private readonly callback = (renderer: THREE.WebGLRenderer): void => this.sync(renderer);
 
-  constructor(private readonly pipeline: Ps1Pipeline, atlasSize: number = DEFAULT_ATLAS_SIZE) {
-    this.atlas = new FaceAtlas(atlasSize);
-    const position = new THREE.BufferAttribute(this.view.positions, 3).setUsage(THREE.DynamicDrawUsage);
-    const normal = new THREE.BufferAttribute(this.view.normals, 3).setUsage(THREE.DynamicDrawUsage);
-    this.geometry.setAttribute('position', position);
-    this.geometry.setAttribute('normal', normal);
-    this.geometry.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(PS1_FACE.uvs), 2));
-    this.geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(faceIndices(false)), 1));
+  constructor(
+    private readonly pipeline: Ps1Pipeline,
+    atlasSize: number = DEFAULT_ATLAS_SIZE,
+    detail: FaceDetail = DEFAULT_FACE_DETAIL,
+  ) {
+    this._face = PS1_FACES[detail];
+    this.atlas = new FaceAtlas(atlasSize, this._face);
+    this.buildGeometry();
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.visible = false;
     this.material.setAtlas(this.atlas.texture, this.atlas.size);
     pipeline.scene3d.add(this.mesh);
     pipeline.beforeScene.push(this.callback);
+  }
+
+  /** The topology in use. */
+  get face(): Ps1Face {
+    return this._face;
   }
 
   get visible(): boolean {
@@ -66,6 +74,33 @@ export class FaceMesh {
 
   setLighting(on: boolean): void {
     this.material.setLighting(on);
+  }
+
+  /** Flat shading (one light term per triangle) instead of Gouraud (interpolated per-vertex light). */
+  setFlatShading(on: boolean): void {
+    this.material.setFlat(on);
+  }
+
+  /** Switch the topology. The old geometry's GPU buffers are disposed; the atlas is re-baked from the current face. */
+  setDetail(detail: FaceDetail): void {
+    const face = PS1_FACES[detail];
+    if (face === this._face) return;
+    this._face = face;
+    const old = this.geometry;
+    this.buildGeometry();
+    this.mesh.geometry = this.geometry;
+    old.dispose();
+    this.atlas.setFace(face);
+    this.geometryDirty = true;
+    this.bakeDue = this.hasFace;
+  }
+
+  /** Posterise the baked atlas colours to `levels` per channel (off = full 8-bit colour). */
+  setPosterise(on: boolean, levels: number): void {
+    const n = posteriseLevels(on, levels);
+    if (n === this.atlas.levels) return;
+    this.atlas.setLevels(n);
+    this.bakeDue = this.hasFace;
   }
 
   setAtlasSize(size: number): void {
@@ -98,6 +133,18 @@ export class FaceMesh {
     this.atlas.dispose();
   }
 
+  private buildGeometry(): void {
+    const face = this._face;
+    this.view = createFaceView(face);
+    this.videoUv = new Float32Array(face.vertexCount * 2);
+    this.indexMirror = false;
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.view.positions, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geometry.setAttribute('normal', new THREE.BufferAttribute(this.view.normals, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geometry.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(face.uvs), 2));
+    this.geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(faceIndices(face, false)), 1));
+  }
+
   private sync(renderer: THREE.WebGLRenderer): void {
     if (!this.hasFace) {
       this.mesh.visible = false;
@@ -113,9 +160,12 @@ export class FaceMesh {
       this.lastKey = key;
       this.geometryDirty = false;
       updateFaceView(this.view, this.landmarks, fit, proj, this.depthScale);
-      if (this.mirror !== fit.mirror) {
-        this.mirror = fit.mirror;
-        this.geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(faceIndices(fit.mirror)), 1));
+      if (this.indexMirror !== fit.mirror) {
+        // Rewrite the index buffer in place: replacing the attribute would orphan its GL buffer.
+        const index = this.geometry.getIndex()!;
+        (index.array as Uint16Array).set(faceIndices(this._face, fit.mirror));
+        index.needsUpdate = true;
+        this.indexMirror = fit.mirror;
       }
       this.geometry.getAttribute('position').needsUpdate = true;
       this.geometry.getAttribute('normal').needsUpdate = true;
@@ -124,7 +174,7 @@ export class FaceMesh {
 
     const source = pipeline.sourceTexture;
     if (this.bakeDue && source) {
-      videoTexCoords(this.landmarks, this.videoUv);
+      videoTexCoords(this._face, this.landmarks, this.videoUv);
       this.atlas.bake(renderer, source, this.videoUv);
       this.bakeDue = false;
       this.baked = true;
@@ -140,7 +190,7 @@ export class FaceMesh {
     let minY = Infinity;
     let maxX = -Infinity;
     let maxY = -Infinity;
-    for (let i = 0; i < PS1_FACE.vertexCount; i++) {
+    for (let i = 0; i < this._face.vertexCount; i++) {
       const d = -p[i * 3 + 2]!;
       const x = (proj.p00 * p[i * 3]!) / d;
       const y = (proj.p11 * p[i * 3 + 1]!) / d;

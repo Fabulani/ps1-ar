@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import type * as THREE from 'three';
-import { PRESETS } from '../psx/parts';
+import { DEFAULT_PARTS, type PsxParts } from '../psx/parts';
 import type { FrameSource } from '../input/FrameSource';
 import { Ps1Pipeline } from './Ps1Pipeline';
+
+const ALL_OFF: PsxParts = {
+  pixelate: false, rows: 240, nearest: false, dither: false,
+  colorReduce: false, colorLevels: 256, vertexSnap: false, affine: 0,
+};
 
 const fakeRenderer = {
   getDrawingBufferSize: (v: THREE.Vector2) => v.set(320, 240),
@@ -30,7 +35,7 @@ describe('Ps1Pipeline source ownership', () => {
   it('setSource disposes the previous source, not the new one', () => {
     const a = fakeSource();
     const b = fakeSource();
-    const p = new Ps1Pipeline(fakeRenderer, a, PRESETS.RETRO_PLUS);
+    const p = new Ps1Pipeline(fakeRenderer, a, DEFAULT_PARTS);
     p.setSource(b);
     expect(a.disposed).toBe(1);
     expect(b.disposed).toBe(0);
@@ -39,19 +44,19 @@ describe('Ps1Pipeline source ownership', () => {
   });
   it('dispose disposes the current source', () => {
     const a = fakeSource();
-    const p = new Ps1Pipeline(fakeRenderer, a, PRESETS.RETRO_PLUS);
+    const p = new Ps1Pipeline(fakeRenderer, a, DEFAULT_PARTS);
     p.dispose();
     expect(a.disposed).toBe(1);
   });
   it('exposes the current video fit', () => {
-    const p = new Ps1Pipeline(fakeRenderer, fakeSource(), PRESETS.OFF);
+    const p = new Ps1Pipeline(fakeRenderer, fakeSource(), ALL_OFF);
     expect(p.videoFit).toEqual({ scale: { x: 1, y: 1 }, mirror: false });
   });
 });
 
 describe('Ps1Pipeline hooks for 3D content', () => {
   it('has no source texture before the first frame, and no beforeScene callbacks', () => {
-    const p = new Ps1Pipeline(fakeRenderer, fakeSource(), PRESETS.RETRO_PLUS);
+    const p = new Ps1Pipeline(fakeRenderer, fakeSource(), DEFAULT_PARTS);
     expect(p.sourceTexture).toBeNull();
     expect(p.beforeScene).toEqual([]);
   });

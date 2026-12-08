@@ -23,9 +23,10 @@ export class Ps1Material extends THREE.RawShaderMaterial {
         uSnap: { value: 0 },
         uAffine: { value: 0 },
         uLighting: { value: 1 },
+        uFlat: { value: 0 },
         uLightDir: { value: new THREE.Vector3(...DEFAULT_LIGHT.toLight) },
         uAmbient: { value: DEFAULT_LIGHT.ambient },
-        uDiffuse: { value: DEFAULT_LIGHT.diffuse },
+        uFullLit: { value: DEFAULT_LIGHT.fullLit },
       },
       side: THREE.FrontSide,
       depthTest: true,
@@ -48,5 +49,10 @@ export class Ps1Material extends THREE.RawShaderMaterial {
 
   setLighting(on: boolean): void {
     this.uniforms.uLighting!.value = on ? 1 : 0;
+  }
+
+  /** Flat shading: the light term comes from each triangle's own normal instead of the interpolated vertex light. */
+  setFlat(on: boolean): void {
+    this.uniforms.uFlat!.value = on ? 1 : 0;
   }
 }

@@ -120,7 +120,6 @@ function run(source: FrameSource): void {
 
   const controls = createControls({
     parts: config.parts,
-    preset: config.presetName,
     onChange: (parts) => pipeline.setParts(parts),
   });
 
@@ -152,6 +151,10 @@ function run(source: FrameSource): void {
     get factor() {
       return pipeline.factor;
     },
+    get gpu() {
+      const { geometries, textures } = renderer.info.memory;
+      return { geometries, textures };
+    },
     get parts() {
       return { ...pipeline.parts };
     },
@@ -160,7 +163,7 @@ function run(source: FrameSource): void {
       return { scale: { ...pipeline.videoFit.scale }, mirror: pipeline.videoFit.mirror };
     },
     setParts(p: Partial<PsxParts>) {
-      controls.set({ ...pipeline.parts, ...p }, 'CUSTOM');
+      controls.set({ ...pipeline.parts, ...p });
     },
     ...(rig ? { face: rig.debug } : {}),
     readPixels() {

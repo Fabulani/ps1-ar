@@ -1,5 +1,5 @@
 import { videoToNdc, type VideoFit } from '../render/coverFit';
-import { PS1_FACE } from './ps1Face';
+import type { Ps1Face } from './ps1Face';
 
 /**
  * View-space reconstruction of the decimated face from MediaPipe landmarks.
@@ -56,29 +56,32 @@ export function baseDistance(faceWidth: number, fit: VideoFit, proj: ProjectionT
   return Math.min(MAX_BASE_DISTANCE, Math.max(MIN_BASE_DISTANCE, d));
 }
 
-/** Per-vertex view-space positions and normals of the decimated face (3 floats per vertex). */
+/** Per-vertex view-space positions and normals of a decimated face topology (3 floats per vertex). */
 export interface FaceView {
+  readonly face: Ps1Face;
   positions: Float32Array;
   normals: Float32Array;
 }
 
-export function createFaceView(): FaceView {
+export function createFaceView(face: Ps1Face): FaceView {
   return {
-    positions: new Float32Array(PS1_FACE.vertexCount * 3),
-    normals: new Float32Array(PS1_FACE.vertexCount * 3),
+    face,
+    positions: new Float32Array(face.vertexCount * 3),
+    normals: new Float32Array(face.vertexCount * 3),
   };
 }
 
-const indexOrders = new Map<boolean, Uint16Array>();
+const indexOrders = new Map<string, Uint16Array>();
 
 /**
  * Triangle indices in the order that is counter-clockwise on screen. The topology is counter-clockwise in the
  * unmirrored picture; mirroring flips x on screen, so two corners per triangle are swapped.
  */
-export function faceIndices(mirror: boolean): Uint16Array {
-  let idx = indexOrders.get(mirror);
+export function faceIndices(face: Ps1Face, mirror: boolean): Uint16Array {
+  const key = `${face.name}/${mirror}`;
+  let idx = indexOrders.get(key);
   if (!idx) {
-    idx = Uint16Array.from(PS1_FACE.indices);
+    idx = Uint16Array.from(face.indices);
     if (mirror) {
       for (let t = 0; t < idx.length; t += 3) {
         const b = idx[t + 1]!;
@@ -86,7 +89,7 @@ export function faceIndices(mirror: boolean): Uint16Array {
         idx[t + 2] = b;
       }
     }
-    indexOrders.set(mirror, idx);
+    indexOrders.set(key, idx);
   }
   return idx;
 }
@@ -106,7 +109,7 @@ export function updateFaceView(
   const d0 = baseDistance(fw, fit, proj);
   const metresPerUnit = REFERENCE_FACE_WIDTH_M / (fw > 0.02 && Number.isFinite(fw) ? fw : FALLBACK_FACE_WIDTH);
   const minDepth = d0 * 0.2; // keep every vertex in front of the camera however large depthScale gets
-  const { landmarkIndices, vertexCount } = PS1_FACE;
+  const { landmarkIndices, vertexCount } = out.face;
   const { positions, normals } = out;
 
   for (let i = 0; i < vertexCount; i++) {
@@ -121,7 +124,7 @@ export function updateFaceView(
 
   // Area-weighted vertex normals from the screen-counter-clockwise triangles (they point towards the camera, +z).
   normals.fill(0);
-  const idx = faceIndices(fit.mirror);
+  const idx = faceIndices(out.face, fit.mirror);
   for (let t = 0; t < idx.length; t += 3) {
     const a = idx[t]! * 3;
     const b = idx[t + 1]! * 3;

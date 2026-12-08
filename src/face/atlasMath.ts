@@ -1,16 +1,17 @@
-import { PS1_FACE } from './ps1Face';
+import { quantiseChannel } from '../psx/ditherQuantise';
+import type { Ps1Face } from './ps1Face';
 
-/** Clip-space position of a canonical UV when the atlas is baked: gl_Position.xy = uv * 2 - 1. */
+/** Clip-space position of an atlas UV when the atlas is baked: gl_Position.xy = uv * 2 - 1. */
 export function uvToClip(u: number, v: number): [number, number] {
   return [u * 2 - 1, v * 2 - 1];
 }
 
 /**
- * Texture coordinates (v up, of the UNMIRRORED video texture, three's default flipY) of each chosen vertex, from
+ * Texture coordinates (v up, of the UNMIRRORED video texture, three's default flipY) of each vertex of `face`, from
  * the landmarks' x, y (y down). Fills `out` (2 floats per vertex).
  */
-export function videoTexCoords(landmarks: ArrayLike<number>, out: Float32Array): void {
-  const { landmarkIndices, vertexCount } = PS1_FACE;
+export function videoTexCoords(face: Ps1Face, landmarks: ArrayLike<number>, out: Float32Array): void {
+  const { landmarkIndices, vertexCount } = face;
   for (let i = 0; i < vertexCount; i++) {
     const l = landmarkIndices[i]!;
     out[i * 2] = landmarks[l * 3]!;
@@ -70,4 +71,20 @@ export function atlasBakeVertices(
     out.video[i * 2 + 1] = vy + (video[i * 2 + 1]! - vy) * overscan;
   }
   return out;
+}
+
+export const POSTERISE_MIN = 4;
+export const POSTERISE_MAX = 32;
+export const DEFAULT_POSTERISE_LEVELS = 16;
+
+/** Levels per channel the bake uses: 256 (every byte unchanged) when posterise is off, else `levels` as a whole number in 2..256. */
+export function posteriseLevels(on: boolean, levels: number): number {
+  if (!on) return 256;
+  if (!Number.isFinite(levels)) return DEFAULT_POSTERISE_LEVELS;
+  return Math.min(256, Math.max(2, Math.round(levels)));
+}
+
+/** Reference for the bake shader's posterise: one 8-bit channel quantised to `levels` levels (no dither), as an 8-bit value. */
+export function posteriseByte(value: number, levels: number): number {
+  return Math.round(quantiseChannel(value / 255, levels, 0) * 255);
 }

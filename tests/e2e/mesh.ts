@@ -28,7 +28,7 @@ export interface Vert {
 }
 
 export async function openMeshPage(page: Page, parts: Record<string, unknown> = {}): Promise<void> {
-  await page.goto('./?test=ps1mesh&source=pattern&pattern=flat&grey=128&preset=RETRO_PLUS&rows=60');
+  await page.goto('./?test=ps1mesh&source=pattern&pattern=flat&grey=128&rows=60');
   await waitReady(page);
   // No dither / quantising, nearest upscale: the output is the low-res target byte for byte.
   await page.evaluate((p) => window.__ps1!.setParts({ nearest: true, dither: false, colorReduce: false, colorLevels: 256, ...p }), parts);
@@ -43,6 +43,7 @@ export function meshSpec(
   triangles: [number, number, number][],
   atlas: { size: number; rgba: number[] },
   lighting = false,
+  flat = false,
 ): MeshTestSpec {
   return {
     vertices: verts.map((v) => ({ ndc: toNdc(v.px), w: v.w, uv: [v.uv[0], v.uv[1]], ...(v.normal ? { normal: v.normal } : {}) })),
@@ -50,6 +51,7 @@ export function meshSpec(
     atlasSize: atlas.size,
     atlasRgba: atlas.rgba,
     lighting,
+    flat,
   };
 }
 

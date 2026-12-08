@@ -14,6 +14,7 @@ export function installMeshTest(pipeline: Ps1Pipeline): void {
   const material = new Ps1Material();
   let mesh: THREE.Mesh | null = null;
   let atlas: THREE.DataTexture | null = null;
+  let view: [number, number, number][] = [];
 
   pipeline.beforeScene.push(() => {
     material.sync(pipeline.parts, pipeline.lowResSize);
@@ -31,14 +32,18 @@ export function installMeshTest(pipeline: Ps1Pipeline): void {
 
   window.__ps1mesh = {
     hide,
+    get view() {
+      return view;
+    },
     show(spec: MeshTestSpec): void {
       hide();
       const proj = projectionTerms(pipeline.camera3d.projectionMatrix);
       const positions = new Float32Array(spec.vertices.length * 3);
       const normals = new Float32Array(spec.vertices.length * 3);
       const uvs = new Float32Array(spec.vertices.length * 2);
+      view = spec.vertices.map((v) => ndcToView(v.ndc[0], v.ndc[1], v.w, proj));
       spec.vertices.forEach((v, i) => {
-        positions.set(ndcToView(v.ndc[0], v.ndc[1], v.w, proj), i * 3);
+        positions.set(view[i]!, i * 3);
         normals.set(v.normal ?? [0, 0, 1], i * 3);
         uvs.set(v.uv, i * 2);
       });
@@ -56,6 +61,7 @@ export function installMeshTest(pipeline: Ps1Pipeline): void {
       atlas.needsUpdate = true;
       material.setAtlas(atlas, spec.atlasSize);
       material.setLighting(spec.lighting === true);
+      material.setFlat(spec.flat === true);
 
       mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;

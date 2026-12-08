@@ -3,15 +3,20 @@ import type { FrameSource } from '../input/FrameSource';
 import type { Ps1Pipeline } from '../render/Ps1Pipeline';
 import { DEFAULT_LANDMARK_SMOOTHING, SMOOTHING_OFF } from '../tracking/oneEuro';
 import { FaceTracker } from '../tracking/FaceTracker';
+import { DEFAULT_POSTERISE_LEVELS } from './atlasMath';
 import { DEFAULT_ATLAS_SIZE } from './FaceAtlas';
 import { DEFAULT_DEPTH_SCALE, FaceMesh } from './FaceMesh';
-import { PS1_FACE } from './ps1Face';
+import { DEFAULT_FACE_DETAIL } from './ps1Face';
 
 export const DEFAULT_TRACKING_HZ = 30;
 
 export const DEFAULT_FACE_OPTIONS: Readonly<FaceOptions> = {
   showMesh: true,
   lighting: true,
+  detail: DEFAULT_FACE_DETAIL,
+  flatShading: true,
+  posterise: true,
+  posteriseLevels: DEFAULT_POSTERISE_LEVELS,
   atlasSize: DEFAULT_ATLAS_SIZE,
   depthScale: DEFAULT_DEPTH_SCALE,
   smoothing: true,
@@ -38,11 +43,12 @@ export class FaceRig {
   private disposed = false;
 
   constructor(
-    pipeline: Ps1Pipeline,
+    private readonly pipeline: Ps1Pipeline,
     source: FrameSource,
     private readonly config: FaceRigConfig,
   ) {
-    this.mesh = new FaceMesh(pipeline, this.options.atlasSize);
+    this.mesh = new FaceMesh(pipeline, this.options.atlasSize, this.options.detail);
+    this.applyMeshOptions();
     this.video = source.kind === 'camera' && source.element instanceof HTMLVideoElement ? source.element : null;
     if (this.video) void this.startTracker();
   }
@@ -59,12 +65,21 @@ export class FaceRig {
 
   set(options: Partial<FaceOptions>): void {
     const o = Object.assign(this.options, options);
-    this.mesh.showMesh = o.showMesh;
-    this.mesh.setLighting(o.lighting);
-    this.mesh.setAtlasSize(o.atlasSize);
-    this.mesh.depthScale = o.depthScale;
+    this.applyMeshOptions();
     this.tracker?.setHz(o.trackingHz);
     this.tracker?.setSmoothing(o.smoothing ? DEFAULT_LANDMARK_SMOOTHING : SMOOTHING_OFF);
+  }
+
+  private applyMeshOptions(): void {
+    const o = this.options;
+    const mesh = this.mesh;
+    mesh.showMesh = o.showMesh;
+    mesh.setLighting(o.lighting);
+    mesh.setFlatShading(o.flatShading);
+    mesh.setDetail(o.detail);
+    mesh.setPosterise(o.posterise, o.posteriseLevels);
+    mesh.setAtlasSize(o.atlasSize);
+    mesh.depthScale = o.depthScale;
   }
 
   get debug(): FaceDebug {
@@ -75,8 +90,15 @@ export class FaceRig {
       get visible() {
         return mesh.visible;
       },
-      triangles: PS1_FACE.triangleCount,
-      vertices: PS1_FACE.vertexCount,
+      get detail() {
+        return mesh.face.name;
+      },
+      get triangles() {
+        return mesh.face.triangleCount;
+      },
+      get vertices() {
+        return mesh.face.vertexCount;
+      },
       get delegate() {
         return tracker()?.delegate ?? null;
       },
@@ -100,6 +122,12 @@ export class FaceRig {
       },
       get error() {
         return error();
+      },
+      readAtlas: () => {
+        const bytes = mesh.atlas.read(this.pipeline.renderer);
+        let b64 = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { size: mesh.atlas.size, levels: mesh.atlas.levels, base64: btoa(b64) };
       },
       set: (o) => this.set(o),
     };

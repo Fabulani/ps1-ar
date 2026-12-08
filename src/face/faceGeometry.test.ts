@@ -11,7 +11,7 @@ import {
   projectionTerms,
   updateFaceView,
 } from './faceGeometry';
-import { PS1_FACE } from './ps1Face';
+import { FACE_DETAILS, PS1_FACES } from './ps1Face';
 
 /** A frontal face in MediaPipe landmark form: canonical positions mapped to normalised image coordinates. */
 function frontalLandmarks(scale = 0.025, cx = 0.5, cy = 0.45): Float32Array {
@@ -80,19 +80,20 @@ describe('faceWidthNorm', () => {
   });
 });
 
-describe('updateFaceView (view-space reconstruction)', () => {
+for (const detail of FACE_DETAILS) describe(`updateFaceView (view-space reconstruction), topology "${detail}"`, () => {
+  const face = PS1_FACES[detail];
   for (const [name, fit, aspect] of FITS) {
     for (const depthScale of [0, 1, 3]) {
       it(`re-projects every vertex exactly onto videoToNdc: ${name}, depthScale ${depthScale}`, () => {
         const cam = camera(aspect);
         const proj = projectionTerms(cam.projectionMatrix);
         const lm = frontalLandmarks();
-        const view = createFaceView();
+        const view = createFaceView(face);
         updateFaceView(view, lm, fit, proj, depthScale);
-        expect(view.positions.length).toBe(PS1_FACE.vertexCount * 3);
+        expect(view.positions.length).toBe(face.vertexCount * 3);
         const v = new THREE.Vector3();
-        for (let i = 0; i < PS1_FACE.vertexCount; i++) {
-          const l = PS1_FACE.landmarkIndices[i]!;
+        for (let i = 0; i < face.vertexCount; i++) {
+          const l = face.landmarkIndices[i]!;
           const want = videoToNdc(lm[l * 3]!, lm[l * 3 + 1]!, fit);
           v.set(view.positions[i * 3]!, view.positions[i * 3 + 1]!, view.positions[i * 3 + 2]!).project(cam);
           expect(Math.abs(v.x - want.x), `x of vertex ${i}`).toBeLessThan(1e-5);
@@ -106,11 +107,11 @@ describe('updateFaceView (view-space reconstruction)', () => {
     const cam = camera(0.75);
     const proj = projectionTerms(cam.projectionMatrix);
     const lm = frontalLandmarks();
-    const a = createFaceView();
-    const b = createFaceView();
+    const a = createFaceView(face);
+    const b = createFaceView(face);
     updateFaceView(a, lm, { scale: { x: 0.5625, y: 1 }, mirror: false }, proj, 1);
     updateFaceView(b, lm, { scale: { x: 0.5625, y: 1 }, mirror: true }, proj, 1);
-    for (let i = 0; i < PS1_FACE.vertexCount; i++) {
+    for (let i = 0; i < face.vertexCount; i++) {
       expect(b.positions[i * 3]! / b.positions[i * 3 + 2]!).toBeCloseTo(-(a.positions[i * 3]! / a.positions[i * 3 + 2]!), 5);
       expect(b.positions[i * 3 + 2]).toBeCloseTo(a.positions[i * 3 + 2]!, 6);
     }
@@ -120,11 +121,11 @@ describe('updateFaceView (view-space reconstruction)', () => {
     const proj = projectionTerms(camera(0.75).projectionMatrix);
     const fit: VideoFit = { scale: { x: 0.5625, y: 1 }, mirror: true };
     const lm = frontalLandmarks();
-    const flat = createFaceView();
-    const view = createFaceView();
+    const flat = createFaceView(face);
+    const view = createFaceView(face);
     updateFaceView(flat, lm, fit, proj, 0);
     updateFaceView(view, lm, fit, proj, 1);
-    const depths = (v: ReturnType<typeof createFaceView>) => Array.from({ length: PS1_FACE.vertexCount }, (_, i) => -v.positions[i * 3 + 2]!);
+    const depths = (v: ReturnType<typeof createFaceView>) => Array.from({ length: face.vertexCount }, (_, i) => -v.positions[i * 3 + 2]!);
     const dFlat = depths(flat);
     expect(Math.max(...dFlat) - Math.min(...dFlat)).toBeLessThan(1e-6); // depthScale 0: a flat sheet
     const d = depths(view);
@@ -132,11 +133,11 @@ describe('updateFaceView (view-space reconstruction)', () => {
     expect(ratio).toBeGreaterThan(1.02);
     expect(ratio).toBeLessThan(1.5);
     expect(Math.min(...d)).toBeGreaterThan(0.1); // in front of the near plane
-    const nose = d[PS1_FACE.landmarkIndices.indexOf(4)]!;
-    const rim = d[PS1_FACE.landmarkIndices.indexOf(234)]!;
+    const nose = d[face.landmarkIndices.indexOf(4)]!;
+    const rim = d[face.landmarkIndices.indexOf(234)]!;
     expect(nose).toBeLessThan(rim);
     // more depthScale, more spread
-    const wide = createFaceView();
+    const wide = createFaceView(face);
     updateFaceView(wide, lm, fit, proj, 3);
     const dw = depths(wide);
     expect(Math.max(...dw) / Math.min(...dw)).toBeGreaterThan(ratio);
@@ -145,7 +146,7 @@ describe('updateFaceView (view-space reconstruction)', () => {
   it('is deterministic and reuses its buffers', () => {
     const proj = projectionTerms(camera(0.75).projectionMatrix);
     const fit: VideoFit = { scale: { x: 1, y: 1 }, mirror: false };
-    const view = createFaceView();
+    const view = createFaceView(face);
     const { positions, normals } = view;
     updateFaceView(view, frontalLandmarks(), fit, proj, 1);
     const copy = Float32Array.from(view.positions);
@@ -156,16 +157,17 @@ describe('updateFaceView (view-space reconstruction)', () => {
   });
 });
 
-describe('vertex normals and winding', () => {
+for (const detail of FACE_DETAILS) describe(`vertex normals and winding, topology "${detail}"`, () => {
+  const face = PS1_FACES[detail];
   for (const mirror of [false, true]) {
     it(`face the camera for a frontal face (mirror ${mirror})`, () => {
       const cam = camera(0.75);
       const proj = projectionTerms(cam.projectionMatrix);
       const fit: VideoFit = { scale: { x: 0.5625, y: 1 }, mirror };
-      const view = createFaceView();
+      const view = createFaceView(face);
       updateFaceView(view, frontalLandmarks(), fit, proj, 1);
-      const idx = faceIndices(mirror);
-      expect(idx.length).toBe(PS1_FACE.triangleCount * 3);
+      const idx = faceIndices(face, mirror);
+      expect(idx.length).toBe(face.triangleCount * 3);
 
       // Every triangle is counter-clockwise on screen (the front face under three's default culling).
       const ndc = new THREE.Vector3();
@@ -173,25 +175,25 @@ describe('vertex normals and winding', () => {
         ndc.set(view.positions[i * 3]!, view.positions[i * 3 + 1]!, view.positions[i * 3 + 2]!).project(cam);
         return [ndc.x, ndc.y];
       };
-      for (let t = 0; t < PS1_FACE.triangleCount; t++) {
+      for (let t = 0; t < face.triangleCount; t++) {
         const [a, b, c] = [screen(idx[t * 3]!), screen(idx[t * 3 + 1]!), screen(idx[t * 3 + 2]!)];
         expect((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), `triangle ${t}`).toBeGreaterThan(0);
       }
 
       // Unit normals pointing towards the viewer (+z in view space).
       let sumZ = 0;
-      for (let i = 0; i < PS1_FACE.vertexCount; i++) {
+      for (let i = 0; i < face.vertexCount; i++) {
         const [nx, ny, nz] = [view.normals[i * 3]!, view.normals[i * 3 + 1]!, view.normals[i * 3 + 2]!];
         expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1, 5);
         expect(nz, `normal z of vertex ${i}`).toBeGreaterThan(0);
         sumZ += nz;
       }
-      expect(sumZ / PS1_FACE.vertexCount).toBeGreaterThan(0.65); // the rim of the oval leans away, the average still faces us
-      const tip = PS1_FACE.landmarkIndices.indexOf(4);
+      expect(sumZ / face.vertexCount).toBeGreaterThan(0.65); // the rim of the oval leans away, the average still faces us
+      const tip = face.landmarkIndices.indexOf(4);
       expect(view.normals[tip * 3 + 2]!).toBeGreaterThan(0.85); // the nose tip faces the camera
       // The left/right of the face shade differently: normals lean outwards on screen.
-      const leftCheek = PS1_FACE.landmarkIndices.indexOf(234);
-      const rightCheek = PS1_FACE.landmarkIndices.indexOf(454);
+      const leftCheek = face.landmarkIndices.indexOf(234);
+      const rightCheek = face.landmarkIndices.indexOf(454);
       const sx = (i: number) => view.positions[i * 3]!;
       expect(Math.sign(view.normals[leftCheek * 3]!)).toBe(Math.sign(sx(leftCheek)));
       expect(Math.sign(view.normals[rightCheek * 3]!)).toBe(Math.sign(sx(rightCheek)));
@@ -199,10 +201,10 @@ describe('vertex normals and winding', () => {
   }
 
   it('mirror swaps two corners per triangle; the unmirrored order is the topology order', () => {
-    const a = faceIndices(false);
-    const b = faceIndices(true);
-    expect(Array.from(a)).toEqual(Array.from(PS1_FACE.indices));
-    for (let t = 0; t < PS1_FACE.triangleCount; t++) {
+    const a = faceIndices(face, false);
+    const b = faceIndices(face, true);
+    expect(Array.from(a)).toEqual(Array.from(face.indices));
+    for (let t = 0; t < face.triangleCount; t++) {
       expect(b[t * 3]).toBe(a[t * 3]);
       expect(b[t * 3 + 1]).toBe(a[t * 3 + 2]);
       expect(b[t * 3 + 2]).toBe(a[t * 3 + 1]);

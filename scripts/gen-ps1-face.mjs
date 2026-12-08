@@ -1,8 +1,9 @@
-// Generates src/face/ps1Face.ts: a decimated, PS1-style face topology derived from the canonical face model
-// (src/face/canonicalFace.ts, MediaPipe, Apache-2.0). Run with `npm run gen:ps1-face` (Node >= 22.18 imports the
-// TypeScript sources directly). The output is committed; this script only needs to run when the selection changes.
+// Generates src/face/ps1Face.ts: decimated, PS1-style face topologies derived from the canonical face model
+// (src/face/canonicalFace.ts, MediaPipe, Apache-2.0): "mid" (about 280 triangles) and "low" (about 100). Run with
+// `npm run gen:ps1-face` (Node >= 22.18 imports the TypeScript sources directly). The output is committed; this script
+// only needs to run when the selection changes. `--check` prints the counts and the smallest angle without writing.
 //
-// Method (all deterministic):
+// Method (all deterministic, per topology; PARAMS below holds each one's tunables):
 //  1. Pick a subset of the 468 landmarks: the whole face oval, the key features (eyes, brows, nose, lips), each
 //     thinned so that no two chosen points are closer than a minimum spacing, then evenly spread interior points
 //     (cheeks, forehead, chin) by farthest-point sampling, up to a target vertex count.
@@ -12,10 +13,13 @@
 //  3. Drop triangles that are not inside the face oval. Every vertex is added greedily and only kept if the
 //     resulting triangulation still has no angle below minAngleDeg (no slivers).
 //  4. Emit triangles counter-clockwise in the frontal plane, which is also the winding of the canonical mesh.
+//  5. UVs are a planar front unwrap (src/face/planarUv.ts): the same frontal x, y, scaled into [0, 1]. The canonical polar
+//     UVs would give the eyes, nose and mouth very few atlas texels.
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CANONICAL_FACE } from '../src/face/canonicalFace.ts';
+import { planarUv } from '../src/face/planarUv.ts';
 import {
   FACE_OVAL,
   KEY_LANDMARKS,
@@ -30,15 +34,25 @@ import {
 
 const OUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/face/ps1Face.ts');
 
-/** Tunables. Distances are in canonical cm (a face is about 15 cm wide). */
+/** Tunables per topology. Distances are in canonical cm (a face is about 15 cm wide). */
 const PARAMS = {
-  targetVertices: 170,
-  featureSpacing: 0.7, // minimum distance between chosen feature points
-  interiorSpacing: 0.9, // minimum distance of an interior fill point to any chosen point
-  minAngleDeg: 18,
+  mid: {
+    ovalStride: 1, // keep every n-th point of the 36-point face oval
+    targetVertices: 170,
+    featureSpacing: 0.7, // minimum distance between chosen feature points
+    interiorSpacing: 0.9, // minimum distance of an interior fill point to any chosen point
+    minAngleDeg: 18,
+  },
+  low: {
+    ovalStride: 2,
+    targetVertices: 75,
+    featureSpacing: 1.0,
+    interiorSpacing: 1.8,
+    minAngleDeg: 15,
+  },
 };
 
-const { positions, uvs } = CANONICAL_FACE;
+const { positions } = CANONICAL_FACE;
 const px = (l) => positions[l * 3];
 const py = (l) => positions[l * 3 + 1];
 const dist = (a, b) => Math.hypot(px(a) - px(b), py(a) - py(b));
@@ -140,8 +154,9 @@ function quality(ids) {
  * priority order, thinned by FEATURE spacing) and finally evenly spread interior points (farthest-point order), each
  * only if the resulting triangulation still has no angle below MIN_ANGLE_DEG.
  */
-function build() {
-  const ids = [...new Set([...FACE_OVAL, ...KEY_LANDMARKS])];
+function build(name, PARAMS) {
+  const ovalIds = FACE_OVAL.filter((_, i) => i % PARAMS.ovalStride === 0);
+  const ids = [...new Set([...ovalIds, ...KEY_LANDMARKS])];
   let current = quality(ids).min; // the sparse starting set has slivers; every accepted point must not make it worse
   const nearestDist = (l) => Math.min(...ids.map((c) => dist(c, l)));
   const tryAdd = (l) => {
@@ -174,7 +189,7 @@ function build() {
     if (!next) break;
   }
   const { tris, min } = quality(ids);
-  if (min < PARAMS.minAngleDeg) throw new Error(`smallest angle is ${min.toFixed(1)} deg (< ${PARAMS.minAngleDeg}); adjust the parameters`);
+  if (min < PARAMS.minAngleDeg) throw new Error(`"${name}": smallest angle is ${min.toFixed(1)} deg (< ${PARAMS.minAngleDeg}); adjust the parameters`);
   return { ids, tris, min };
 }
 
@@ -185,63 +200,90 @@ function formatArray(values, perLine, fmt = String) {
   return lines.join('\n');
 }
 
-function render({ ids, tris }) {
+function renderTopology(name, { ids, tris }) {
   const local = new Map(ids.map((l, i) => [l, i]));
   const triIdx = tris.flatMap((t) => t.map((l) => local.get(l)));
-  const uvVals = ids.flatMap((l) => [uvs[l * 2], uvs[l * 2 + 1]]);
+  const uvVals = ids.flatMap((l) => planarUv(px(l), py(l)));
+  return `// ${name}: ${ids.length} vertices, ${tris.length} triangles
+const ${name}LandmarkIndices = new Uint16Array([
+${formatArray(ids, 16)}
+]);
+
+const ${name}Uvs = new Float32Array([
+${formatArray(uvVals, 8, (v) => v.toFixed(6))}
+]);
+
+const ${name}Indices = new Uint16Array([
+${formatArray(triIdx, 15)}
+]);
+`;
+}
+
+function render(results) {
+  const counts = Object.entries(results).map(([name, r]) => `"${name}" ${r.ids.length} vertices / ${r.tris.length} triangles`).join(', ');
   const header = `/*
- * Decimated PS1-style face topology: ${ids.length} vertices, ${tris.length} triangles.
+ * Decimated PS1-style face topologies: ${counts}.
  *
  * GENERATED by scripts/gen-ps1-face.mjs - do not edit by hand.
- * Derived from the MediaPipe canonical face model (src/face/canonicalFace.ts): a subset of its landmarks and their
- * UVs, re-triangulated. Copyright 2020 The MediaPipe Authors. Licensed under the Apache License, Version 2.0
- * (https://www.apache.org/licenses/LICENSE-2.0); changes: landmark subset, new triangulation (2D Delaunay in the
- * canonical frontal plane, trimmed to the face oval).
+ * Derived from the MediaPipe canonical face model (src/face/canonicalFace.ts): a subset of its landmarks,
+ * re-triangulated. Copyright 2020 The MediaPipe Authors. Licensed under the Apache License, Version 2.0
+ * (https://www.apache.org/licenses/LICENSE-2.0); changes: landmark subsets, new triangulations (2D Delaunay in the
+ * canonical frontal plane, trimmed to the face oval), planar front-projection UVs instead of the canonical polar ones.
  *
- * landmarkIndices[i] is the face-landmark (0..467) that vertex i follows; uvs are its canonical UVs (origin
- * bottom-left); indices holds 3 vertex numbers per triangle, counter-clockwise when seen from the front.
+ * landmarkIndices[i] is the face-landmark (0..467) that vertex i follows; uvs are its planar atlas UVs (origin
+ * bottom-left, see src/face/planarUv.ts); indices holds 3 vertex numbers per triangle, counter-clockwise when seen
+ * from the front.
  */
 `;
+  const entries = Object.entries(results);
   return `${header}
+export type FaceDetail = 'low' | 'mid';
+
+/** Detail levels, coarsest first. */
+export const FACE_DETAILS: readonly FaceDetail[] = [${entries.map(([n]) => `'${n}'`).join(', ')}];
+export const DEFAULT_FACE_DETAIL: FaceDetail = 'low';
+
 export interface Ps1Face {
+  readonly name: FaceDetail;
   readonly vertexCount: number;
   readonly triangleCount: number;
   /** Face-landmark index (0..467) followed by each vertex. */
   readonly landmarkIndices: Uint16Array;
-  /** Canonical UV per vertex. */
+  /** Planar front-unwrap atlas UV per vertex. */
   readonly uvs: Float32Array;
   /** 3 vertex numbers per triangle. */
   readonly indices: Uint16Array;
 }
 
-const landmarkIndices = new Uint16Array([
-${formatArray(ids, 16)}
-]);
-
-const uvs = new Float32Array([
-${formatArray(uvVals, 8, (v) => v.toFixed(6))}
-]);
-
-const indices = new Uint16Array([
-${formatArray(triIdx, 15)}
-]);
-
-export const PS1_FACE: Ps1Face = {
-  vertexCount: ${ids.length},
-  triangleCount: ${tris.length},
-  landmarkIndices,
-  uvs,
-  indices,
+${entries.map(([name, r]) => renderTopology(name, r)).join('\n')}
+export const PS1_FACES: Readonly<Record<FaceDetail, Ps1Face>> = {
+${entries
+  .map(
+    ([name, r]) => `  ${name}: {
+    name: '${name}',
+    vertexCount: ${r.ids.length},
+    triangleCount: ${r.tris.length},
+    landmarkIndices: ${name}LandmarkIndices,
+    uvs: ${name}Uvs,
+    indices: ${name}Indices,
+  },`,
+  )
+  .join('\n')}
 };
 `;
 }
 
-const result = build();
-const text = render(result);
+const results = Object.fromEntries(Object.entries(PARAMS).map(([name, params]) => [name, build(name, params)]));
 if (process.argv.includes('--check')) {
-  console.log(JSON.stringify({ vertices: result.ids.length, triangles: result.tris.length, minAngle: result.min }));
+  for (const [name, r] of Object.entries(results)) {
+    console.log(JSON.stringify({ name, vertices: r.ids.length, triangles: r.tris.length, minAngle: r.min }));
+  }
 } else {
-  await writeFile(OUT, text);
-  console.log(`wrote ${path.relative(process.cwd(), OUT)}: ${result.ids.length} vertices, ${result.tris.length} triangles`);
-  console.log(`smallest angle ${result.min.toFixed(1)} deg`);
+  // "low" is listed first (coarsest first)
+  const ordered = { low: results.low, mid: results.mid };
+  await writeFile(OUT, render(ordered));
+  for (const [name, r] of Object.entries(ordered)) {
+    console.log(`${name}: ${r.ids.length} vertices, ${r.tris.length} triangles, smallest angle ${r.min.toFixed(1)} deg`);
+  }
+  console.log(`wrote ${path.relative(process.cwd(), OUT)}`);
 }

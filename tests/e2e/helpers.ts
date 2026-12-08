@@ -1,6 +1,11 @@
 import type { Page } from '@playwright/test';
 import '../../src/debug';
 
+/** URL parameters that switch every look part off: full resolution, bilinear, no dither, no colour reduction, no snap, no affine. */
+export const PARTS_OFF = 'pixelate=0&nearest=0&dither=0&colorReduce=0&vertexSnap=0&affine=0';
+/** Pixelated (rows come from ?rows=) but otherwise plain: bilinear upscale, no dither, no colour reduction, no snap, no affine. */
+export const PARTS_PLAIN_PIXELS = 'nearest=0&dither=0&colorReduce=0&vertexSnap=0&affine=0';
+
 export async function waitReady(page: Page): Promise<void> {
   await page.waitForFunction(() => window.__ps1?.ready === true, undefined, { timeout: 20_000 });
 }

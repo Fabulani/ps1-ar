@@ -70,7 +70,7 @@ export class Ps1Pipeline {
   private readonly clear = new THREE.Color().setRGB(16 / 255, 16 / 255, 24 / 255, THREE.LinearSRGBColorSpace);
 
   constructor(
-    private readonly renderer: THREE.WebGLRenderer,
+    readonly renderer: THREE.WebGLRenderer,
     private source: FrameSource,
     parts: PsxParts,
   ) {

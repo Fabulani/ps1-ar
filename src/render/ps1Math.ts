@@ -63,25 +63,64 @@ export function atlasTexel(uv: Uv, size: number): [number, number] {
   return [t(c[0]), t(c[1])];
 }
 
-/** Gouraud vertex brightness: ambient + diffuse * max(n . l, 0), with n normalised; l is the unit direction to the light. */
+/**
+ * Normalised light term (Gouraud per vertex, or flat per face): the Lambert term n . l divided by what a surface facing
+ * the camera gets (l.z, as the camera looks down -z in view space) and by `fullLit`, clamped to 1, then mixed from the
+ * floor up to 1: floor + (1 - floor) * min(max(n . l, 0) / (l.z * fullLit), 1). A surface facing the camera is exactly 1
+ * (so the lit face is never darker than the picture around it), as is everything within the plateau `fullLit` (1 = no
+ * plateau); only surfaces turned further away from the light get darker, down to `floor`.
+ * `normal` need not be normalised; `toLight` is the unit direction to the light in view space.
+ */
 export function gouraudShade(
   normal: readonly [number, number, number],
   toLight: readonly [number, number, number],
-  ambient: number,
-  diffuse: number,
+  floor: number,
+  fullLit = 1,
 ): number {
   const len = Math.hypot(normal[0], normal[1], normal[2]) || 1;
   const d = (normal[0] * toLight[0] + normal[1] * toLight[1] + normal[2] * toLight[2]) / len;
-  return ambient + diffuse * Math.max(d, 0);
+  const t = Math.min(Math.max(d, 0) / (toLight[2] * fullLit), 1);
+  return floor + (1 - floor) * t;
 }
 
 /**
- * Gouraud light of the face mesh: one directional light from the camera's upper left plus ambient, in view space.
- * Chosen so a surface facing the camera keeps about its own brightness (ambient + diffuse * (l . z) is about 1) while
- * turned-away parts fall to the ambient level. Mirrored by the defaults of the uniforms in Ps1Material.
+ * Light of the face mesh: one directional light from the camera's upper left, close to the view direction (about 17
+ * degrees off axis: a small bias, so shape still reads), the brightness floor of surfaces turned away, and the plateau
+ * of fully lit surfaces (anything with at least half a frontal surface's Lambert term, about 60 degrees off the light, is untouched, so the face
+ * keeps the brightness of the picture and only steeply tilted parts, the rim, nose sides and jaw, darken). Mirrored by
+ * the defaults of the uniforms in Ps1Material.
  */
-export const DEFAULT_LIGHT: { readonly toLight: readonly [number, number, number]; readonly ambient: number; readonly diffuse: number } = (() => {
-  const v = [-0.35, 0.5, 0.8] as const;
+export const DEFAULT_LIGHT: {
+  readonly toLight: readonly [number, number, number];
+  readonly ambient: number;
+  readonly fullLit: number;
+} = (() => {
+  const v = [-0.15, 0.25, 0.957] as const;
   const len = Math.hypot(v[0], v[1], v[2]);
-  return { toLight: [v[0] / len, v[1] / len, v[2] / len] as const, ambient: 0.62, diffuse: 0.48 };
+  return { toLight: [v[0] / len, v[1] / len, v[2] / len] as const, ambient: 0.8, fullLit: 0.5 };
 })();
+
+export type Vec3 = readonly [number, number, number];
+
+/**
+ * Unit normal of a triangle whose corners (view space) are counter-clockwise on screen: it faces the camera (+z).
+ * The fragment shader gets the same vector from the screen-space derivatives of the view position (flat shading).
+ */
+export function faceNormal(p0: Vec3, p1: Vec3, p2: Vec3): [number, number, number] {
+  const ux = p1[0] - p0[0];
+  const uy = p1[1] - p0[1];
+  const uz = p1[2] - p0[2];
+  const vx = p2[0] - p0[0];
+  const vy = p2[1] - p0[1];
+  const vz = p2[2] - p0[2];
+  const nx = uy * vz - uz * vy;
+  const ny = uz * vx - ux * vz;
+  const nz = ux * vy - uy * vx;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  return [nx / len, ny / len, nz / len];
+}
+
+/** Flat light term of a triangle: the normalised light (see gouraudShade) of its face normal. */
+export function flatShade(p0: Vec3, p1: Vec3, p2: Vec3, toLight: Vec3, floor: number, fullLit = 1): number {
+  return gouraudShade(faceNormal(p0, p1, p2), toLight, floor, fullLit);
+}

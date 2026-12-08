@@ -1,4 +1,4 @@
-// Face atlas bake: each decimated-mesh triangle is drawn over its canonical-UV footprint (the clip position IS the
+// Face atlas bake: each decimated-mesh triangle is drawn over its planar-UV footprint (the clip position IS the
 // UV, gl_Position.xy = uv * 2 - 1, supplied as `position`) and samples the camera frame at the vertex' video position.
 precision highp float;
 

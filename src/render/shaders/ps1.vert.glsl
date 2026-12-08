@@ -2,7 +2,10 @@
 // Must stay equivalent to src/render/ps1Math.ts (the unit-tested reference).
 //  - vertex snap: clip.xy / w is rounded to the low-res pixel grid (size * 0.5 steps per NDC unit), then scaled back by w
 //  - affine UV: vAff = vec3(uv * w, w); the fragment stage divides it out, which undoes the GPU's perspective correction
-//  - Gouraud light: one directional light + ambient evaluated per vertex (view space), applied later as a multiplier
+//  - Gouraud light: one directional light, normalised so a surface facing the camera is exactly 1 and turned-away
+//    surfaces fall to the floor uAmbient, evaluated per vertex (view space), applied later as a multiplier
+//  - flat shading: the view-space position is passed on; the fragment stage takes the triangle's own normal from its
+//    screen-space derivatives (one normal per face, no extra geometry) and lights that instead of the Gouraud term
 // All colour work is in display space; nothing here converts colour spaces (see Ps1Pipeline.ts).
 precision highp float;
 precision highp int;
@@ -19,15 +22,18 @@ uniform vec2 uLowSize;   // low-res target size in pixels
 uniform float uSnap;     // 1.0 = snap vertices to the low-res pixel grid
 uniform float uLighting; // 1.0 = Gouraud lighting, 0.0 = unlit
 uniform vec3 uLightDir;  // unit vector towards the light, view space
-uniform float uAmbient;
-uniform float uDiffuse;
+uniform float uAmbient;  // brightness floor of surfaces turned away from the light
+uniform float uFullLit;  // plateau: surfaces at or above this share of a frontal surface's Lambert term are fully lit
 
 out vec2 vUv;
 out vec3 vAff;
 out float vLight;
+out vec3 vViewPos;
 
 void main() {
-  vec4 clip = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  vViewPos = view.xyz;
+  vec4 clip = projectionMatrix * view;
   if (uSnap > 0.5 && clip.w > 1e-4) {
     vec2 grid = uLowSize * 0.5;
     // floor(x + 0.5) rather than round(): GLSL leaves the rounding of exact halves open, the reference rounds them up.
@@ -39,6 +45,7 @@ void main() {
   vAff = vec3(uv * clip.w, clip.w);
 
   vec3 n = normalize(normalMatrix * normal);
-  float light = uAmbient + uDiffuse * max(dot(n, uLightDir), 0.0);
+  // dot(n, l) / l.z is what a surface facing the camera (n = +z) gets, so that one is exactly 1 (as is the whole plateau).
+  float light = mix(uAmbient, 1.0, min(max(dot(n, uLightDir), 0.0) / (uLightDir.z * uFullLit), 1.0));
   vLight = mix(1.0, light, uLighting);
 }

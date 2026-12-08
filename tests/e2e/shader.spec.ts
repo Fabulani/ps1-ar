@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { grab, waitReady, type Frame } from './helpers';
+import { grab, PARTS_OFF, PARTS_PLAIN_PIXELS, waitReady, type Frame } from './helpers';
 import { quantiseChannel, ditherThreshold } from '../../src/psx/ditherQuantise';
 import { computeDrawingSize } from '../../src/render/canvasSize';
 import { coverFit, videoToNdc, type VideoFit } from '../../src/render/coverFit';
@@ -29,14 +29,14 @@ test.describe('screen pass shader', () => {
   test.use({ viewport: { width: W, height: H } });
 
   test('reports factor and low-res size', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=ramp&rows=60');
     await waitReady(page);
     const dbg = await page.evaluate(() => ({ f: window.__ps1!.factor, l: window.__ps1!.lowRes, s: window.__ps1!.source }));
     expect(dbg).toEqual({ f: FACTOR, l: [80, 60], s: 'pattern' });
   });
 
   test('(a) every output channel lies on the quantisation grid', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=ramp&rows=60');
     await waitReady(page);
     const f = await grab(page);
     expect(f.width).toBe(W);
@@ -57,14 +57,14 @@ test.describe('screen pass shader', () => {
   });
 
   test('(b) pixels within one low-res cell are identical', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=ramp&rows=60');
     await waitReady(page);
     expectCellsUniform(await grab(page), FACTOR);
   });
 
   test('(b2) cells stay uniform when the screen is not a multiple of the factor', async ({ page }) => {
     await page.setViewportSize({ width: 331, height: 247 });
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=ramp&rows=60');
     await waitReady(page);
     const dbg = await page.evaluate(() => ({ f: window.__ps1!.factor, l: window.__ps1!.lowRes }));
     expect(dbg).toEqual({ f: 4, l: [83, 62] }); // ceil(331/4), ceil(247/4)
@@ -72,7 +72,7 @@ test.describe('screen pass shader', () => {
   });
 
   test('(c) dither pattern of a flat mid-tone matches the TS reference', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=flat&grey=128&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=flat&grey=128&rows=60');
     await waitReady(page);
     const f = await grab(page);
     const c = 128 / 255;
@@ -99,7 +99,7 @@ test.describe('screen pass shader', () => {
   });
 
   test('(c2) with dither off the output is plain rounding', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=flat&grey=128&preset=RETRO_PLUS&rows=60');
+    await page.goto('./?source=pattern&pattern=flat&grey=128&rows=60');
     await waitReady(page);
     await page.evaluate(() => window.__ps1!.setParts({ dither: false }));
     const f = await grab(page);
@@ -108,7 +108,7 @@ test.describe('screen pass shader', () => {
   });
 
   test('(c3) colour space is not double converted: grey 200 at 256 levels stays 200', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=flat&grey=200&preset=RETRO&rows=60');
+    await page.goto(`./?source=pattern&pattern=flat&grey=200&rows=60&${PARTS_PLAIN_PIXELS}`);
     await waitReady(page);
     const f = await grab(page);
     for (let y = 0; y < H; y += 11) for (let x = 0; x < W; x += 11) {
@@ -117,7 +117,7 @@ test.describe('screen pass shader', () => {
   });
 
   test('levels follow colorLevels (8 levels)', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO_PLUS&rows=60&levels=8');
+    await page.goto('./?source=pattern&pattern=ramp&rows=60&levels=8');
     await waitReady(page);
     const f = await grab(page);
     const grid = levelGridBytes(8);
@@ -125,14 +125,14 @@ test.describe('screen pass shader', () => {
   });
 
   test('pixelate off renders at full resolution', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=OFF');
+    await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}`);
     await waitReady(page);
     const dbg = await page.evaluate(() => ({ f: window.__ps1!.factor, l: window.__ps1!.lowRes }));
     expect(dbg).toEqual({ f: 1, l: [W, H] });
   });
 
   test('nearest off smooths the upscale (cells are no longer uniform)', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=RETRO&rows=60');
+    await page.goto(`./?source=pattern&pattern=ramp&rows=60&${PARTS_PLAIN_PIXELS}`);
     await waitReady(page);
     const f = await grab(page);
     const row = Array.from({ length: FACTOR * 8 }, (_, x) => f.at(x + 40, 100, 0));
@@ -150,11 +150,11 @@ const SRC_W = 640;
 const SRC_H = 480;
 const rampR = (texU: number) => Math.min(255, Math.max(0, ((texU * SRC_W - 0.5) / (SRC_W - 1)) * 255));
 
-test.describe('orientation, mirror and cover fit (preset OFF: 1 screen px = 1 target px)', () => {
+test.describe('orientation, mirror and cover fit (all parts off: 1 screen px = 1 target px)', () => {
   test.use({ viewport: { width: W, height: H } });
 
   test('unmirrored: R grows left to right, G grows top to bottom', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=OFF');
+    await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}`);
     await waitReady(page);
     const f = await grab(page);
     const mid = H >> 1;
@@ -168,7 +168,7 @@ test.describe('orientation, mirror and cover fit (preset OFF: 1 screen px = 1 ta
   });
 
   test('mirror=1 reverses R only', async ({ page }) => {
-    await page.goto('./?source=pattern&pattern=ramp&preset=OFF&mirror=1');
+    await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}&mirror=1`);
     await waitReady(page);
     const f = await grab(page);
     const mid = H >> 1;
@@ -181,7 +181,7 @@ test.describe('orientation, mirror and cover fit (preset OFF: 1 screen px = 1 ta
     test.use({ viewport: { width: 240, height: 320 } });
     for (const mirror of [0, 1]) {
       test(`cover-fit crops the sides of a 4:3 source (mirror=${mirror})`, async ({ page }) => {
-        await page.goto(`./?source=pattern&pattern=ramp&preset=OFF&mirror=${mirror}`);
+        await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}&mirror=${mirror}`);
         await waitReady(page);
         const f = await grab(page);
         expect([f.width, f.height]).toEqual([240, 320]);
@@ -209,7 +209,7 @@ test.describe('orientation, mirror and cover fit (preset OFF: 1 screen px = 1 ta
     for (const mirror of [0, 1]) {
       test(`videoToNdc lands on the background pixel it describes (${vw}x${vh}, mirror=${mirror})`, async ({ page }) => {
         await page.setViewportSize({ width: vw, height: vh });
-        await page.goto(`./?source=pattern&pattern=ramp&preset=OFF&mirror=${mirror}`);
+        await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}&mirror=${mirror}`);
         await waitReady(page);
         const f = await grab(page);
         const fit = await page.evaluate(() => (window.__ps1 as unknown as { videoFit: VideoFit }).videoFit);
@@ -240,7 +240,7 @@ for (const dpr of [1.1, 1.33, 1.8]) {
   test.describe(`fractional devicePixelRatio ${dpr}`, () => {
     test.use({ viewport: { width: 331, height: 247 }, deviceScaleFactor: dpr });
     test('drawing buffer equals computeDrawingSize exactly', async ({ page }) => {
-      await page.goto('./?source=pattern&pattern=ramp&preset=OFF');
+      await page.goto(`./?source=pattern&pattern=ramp&${PARTS_OFF}`);
       await waitReady(page);
       expect(await page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(dpr);
       const want = computeDrawingSize(331, 247, dpr);

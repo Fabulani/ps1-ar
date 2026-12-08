@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BAYER, ditherThreshold, quantiseChannel, levelsFor, quantiseCell } from './ditherQuantise';
-import { PRESETS } from './parts';
+import { DEFAULT_PARTS } from './parts';
 
 describe('BAYER', () => {
   it('matches the reference table row-major', () => {
@@ -104,8 +104,8 @@ describe('dither disabled', () => {
 });
 
 describe('quantiseCell', () => {
-  it('uses the preset levels via levelsFor', () => {
-    const p = PRESETS.RETRO_PLUS;
+  it('uses the default look levels via levelsFor', () => {
+    const p = DEFAULT_PARTS;
     const levels = levelsFor(p.colorReduce, p.colorLevels);
     expect(quantiseCell(1, 0, 0, { levels, dither: p.dither })).toBe(1);
     expect(quantiseCell(0, 3, 3, { levels, dither: p.dither })).toBe(0);

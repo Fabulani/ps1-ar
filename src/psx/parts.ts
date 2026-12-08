@@ -1,5 +1,5 @@
 /**
- * PSX look parts and presets.
+ * PSX look parts.
  *
  * Look conventions follow the author's psx-filter Godot add-on: each part is an independent
  * toggle (P pixels, N nearest, D dither, C colour levels, V vertex snap, A affine).
@@ -23,31 +23,14 @@ export interface PsxParts {
   affine: number;
 }
 
-export type PresetName = 'DEFAULT' | 'RETRO' | 'RETRO_PLUS' | 'OFF';
-
-/** Preset order; index + 1 is the keyboard shortcut. */
-export const PRESET_NAMES: readonly PresetName[] = ['DEFAULT', 'RETRO', 'RETRO_PLUS', 'OFF'];
-
-export const PRESETS: Readonly<Record<PresetName, Readonly<PsxParts>>> = {
-  DEFAULT: {
-    pixelate: true, rows: 450, nearest: true, dither: true,
-    colorReduce: true, colorLevels: 64, vertexSnap: false, affine: 0,
-  },
-  RETRO: {
-    pixelate: true, rows: 448, nearest: false, dither: false,
-    colorReduce: false, colorLevels: 256, vertexSnap: false, affine: 0,
-  },
-  RETRO_PLUS: {
-    pixelate: true, rows: 240, nearest: true, dither: true,
-    colorReduce: true, colorLevels: 32, vertexSnap: true, affine: 1,
-  },
-  OFF: {
-    pixelate: false, rows: 240, nearest: false, dither: false,
-    colorReduce: false, colorLevels: 256, vertexSnap: false, affine: 0,
-  },
+/**
+ * The one look of the app ("Retro+": 240 rows, nearest upscale, dither, 32 colour levels = 15-bit colour, vertex snap
+ * and fully affine texture mapping). The parts stay individually switchable so each artefact can be shown on and off.
+ */
+export const DEFAULT_PARTS: Readonly<PsxParts> = {
+  pixelate: true, rows: 240, nearest: true, dither: true,
+  colorReduce: true, colorLevels: 32, vertexSnap: true, affine: 1,
 };
-
-export const DEFAULT_PRESET: PresetName = 'RETRO_PLUS';
 
 export const MIN_FACTOR = 1;
 export const MAX_FACTOR = 10;

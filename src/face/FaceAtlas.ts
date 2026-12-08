@@ -1,58 +1,83 @@
 import * as THREE from 'three';
-import { PS1_FACE } from './ps1Face';
-import { ATLAS_OVERSCAN, atlasBakeVertices, uvToClip, type AtlasBakeVertices } from './atlasMath';
+import { DEFAULT_FACE_DETAIL, PS1_FACES, type Ps1Face } from './ps1Face';
+import { ATLAS_OVERSCAN, atlasBakeVertices, posteriseByte, uvToClip, type AtlasBakeVertices } from './atlasMath';
 import bakeVert from '../render/shaders/atlasBake.vert.glsl?raw';
 import bakeFrag from '../render/shaders/atlasBake.frag.glsl?raw';
 
 export const ATLAS_SIZES = [64, 128, 256] as const;
 export const DEFAULT_ATLAS_SIZE = 128;
+/** Colour (bytes) of atlas texels no triangle covers: a neutral skin tone, posterised like everything else. */
+const CLEAR_BYTES = [128, 115, 107] as const;
 
 /**
  * The face texture atlas: a small RGBA8 render target (NearestFilter, no mips, NoColorSpace, display-space values)
- * holding the camera pixels under the face, laid out in the canonical UV space. Re-baked whenever a new tracking result
- * arrives: the decimated mesh is drawn with gl_Position = uv * 2 - 1 and samples the camera texture at each vertex'
- * video position, so the face texture is the live camera image, flattened. The 3D mesh then reads it back nearest-sampled.
+ * holding the camera pixels under the face, laid out in the planar front-unwrap UV space (src/face/planarUv.ts).
+ * Re-baked whenever a new tracking result arrives: the decimated mesh is drawn with gl_Position = uv * 2 - 1 and samples
+ * the camera texture at each vertex' video position, so the face texture is the live camera image, flattened. The bake
+ * can posterise the colours to N levels per channel. The 3D mesh then reads the atlas back nearest-sampled.
  */
 export class FaceAtlas {
   private target: THREE.WebGLRenderTarget;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); // unused by the shader, required by render()
   private readonly material: THREE.RawShaderMaterial;
-  private readonly geometry = new THREE.BufferGeometry();
-  private readonly videoAttr: THREE.BufferAttribute;
-  private readonly vertices: AtlasBakeVertices;
-  private readonly clear = new THREE.Color().setRGB(0.5, 0.45, 0.42, THREE.LinearSRGBColorSpace);
+  private geometry!: THREE.BufferGeometry;
+  private videoAttr!: THREE.BufferAttribute;
+  private vertices!: AtlasBakeVertices;
+  private readonly mesh: THREE.Mesh;
+  private readonly clear = new THREE.Color();
   private _bakes = 0;
+  private _levels = 256;
 
-  constructor(private _size: number = DEFAULT_ATLAS_SIZE) {
+  constructor(
+    private _size: number = DEFAULT_ATLAS_SIZE,
+    private _face: Ps1Face = PS1_FACES[DEFAULT_FACE_DETAIL],
+  ) {
     this.target = this.createTarget(_size);
-
-    const n = PS1_FACE.vertexCount;
-    this.vertices = { clip: new Float32Array(n * 2), video: new Float32Array(n * 2) };
-    const position = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) {
-      const [x, y] = uvToClip(PS1_FACE.uvs[i * 2]!, PS1_FACE.uvs[i * 2 + 1]!);
-      position[i * 3] = x;
-      position[i * 3 + 1] = y;
-    }
-    this.geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-    this.videoAttr = new THREE.BufferAttribute(new Float32Array(n * 2), 2);
-    this.videoAttr.setUsage(THREE.DynamicDrawUsage);
-    this.geometry.setAttribute('aVideoUv', this.videoAttr);
-    this.geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(PS1_FACE.indices), 1));
-
     this.material = new THREE.RawShaderMaterial({
       glslVersion: THREE.GLSL3,
       vertexShader: bakeVert,
       fragmentShader: bakeFrag,
-      uniforms: { tSource: { value: null } },
+      uniforms: { tSource: { value: null }, uLevels: { value: this._levels } },
       side: THREE.DoubleSide,
       depthTest: false,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(this.geometry, this.material);
-    mesh.frustumCulled = false;
-    this.scene.add(mesh);
+    this.buildGeometry();
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.frustumCulled = false;
+    this.scene.add(this.mesh);
+  }
+
+  /** The topology being baked. */
+  get face(): Ps1Face {
+    return this._face;
+  }
+
+  /** The bake geometry (for tests: it is replaced, and the old one disposed, when the topology changes). */
+  get bakeGeometry(): THREE.BufferGeometry {
+    return this.geometry;
+  }
+
+  /** Levels per channel the bake quantises to (256 = no posterise). */
+  get levels(): number {
+    return this._levels;
+  }
+
+  /** Posterise the baked colours to `levels` per channel (256 = off); takes effect at the next bake. */
+  setLevels(levels: number): void {
+    this._levels = levels;
+    this.material.uniforms.uLevels!.value = levels;
+  }
+
+  /** Switch topology: rebuilds the bake geometry (the old GPU buffers are disposed); the contents are stale until the next bake. */
+  setFace(face: Ps1Face): void {
+    if (face === this._face) return;
+    this._face = face;
+    const old = this.geometry;
+    this.buildGeometry();
+    this.mesh.geometry = this.geometry;
+    old.dispose();
   }
 
   get texture(): THREE.Texture {
@@ -68,6 +93,13 @@ export class FaceAtlas {
     return this._bakes;
   }
 
+  /** Read the atlas back as RGBA bytes (row 0 = bottom row, v = 0); for tests and debugging. */
+  read(renderer: THREE.WebGLRenderer): Uint8Array {
+    const out = new Uint8Array(this._size * this._size * 4);
+    renderer.readRenderTargetPixels(this.target, 0, 0, this._size, this._size, out);
+    return out;
+  }
+
   /** Change the resolution (64 / 128 / 256); the contents are lost until the next bake. */
   setSize(size: number): void {
     if (size === this._size) return;
@@ -81,9 +113,9 @@ export class FaceAtlas {
    * videoTexCoords) of the mesh vertices. Leaves the renderer's target, clear colour and autoClear as they were.
    */
   bake(renderer: THREE.WebGLRenderer, source: THREE.Texture, videoUv: ArrayLike<number>): void {
-    atlasBakeVertices(PS1_FACE.uvs, videoUv, ATLAS_OVERSCAN, this.vertices);
+    atlasBakeVertices(this._face.uvs, videoUv, ATLAS_OVERSCAN, this.vertices);
     const position = this.geometry.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < PS1_FACE.vertexCount; i++) {
+    for (let i = 0; i < this._face.vertexCount; i++) {
       position.setXY(i, this.vertices.clip[i * 2]!, this.vertices.clip[i * 2 + 1]!);
     }
     position.needsUpdate = true;
@@ -95,7 +127,8 @@ export class FaceAtlas {
     const previousColor = renderer.getClearColor(new THREE.Color());
     const previousAlpha = renderer.getClearAlpha();
     renderer.setRenderTarget(this.target);
-    renderer.setClearColor(this.clear, 1);
+    const [r, g, b] = CLEAR_BYTES.map((v) => posteriseByte(v, this._levels) / 255) as [number, number, number];
+    renderer.setClearColor(this.clear.setRGB(r, g, b, THREE.LinearSRGBColorSpace), 1);
     renderer.clear();
     renderer.render(this.scene, this.camera);
     renderer.setRenderTarget(previousTarget);
@@ -107,6 +140,24 @@ export class FaceAtlas {
     this.target.dispose();
     this.geometry.dispose();
     this.material.dispose();
+  }
+
+  private buildGeometry(): void {
+    const face = this._face;
+    const n = face.vertexCount;
+    this.vertices = { clip: new Float32Array(n * 2), video: new Float32Array(n * 2) };
+    const position = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      const [x, y] = uvToClip(face.uvs[i * 2]!, face.uvs[i * 2 + 1]!);
+      position[i * 3] = x;
+      position[i * 3 + 1] = y;
+    }
+    this.geometry = new THREE.BufferGeometry();
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+    this.videoAttr = new THREE.BufferAttribute(new Float32Array(n * 2), 2);
+    this.videoAttr.setUsage(THREE.DynamicDrawUsage);
+    this.geometry.setAttribute('aVideoUv', this.videoAttr);
+    this.geometry.setIndex(new THREE.BufferAttribute(Uint16Array.from(face.indices), 1));
   }
 
   private createTarget(size: number): THREE.WebGLRenderTarget {

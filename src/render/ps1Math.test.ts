@@ -4,6 +4,8 @@ import {
   affineUv,
   clampUvToHalfTexel,
   DEFAULT_LIGHT,
+  faceNormal,
+  flatShade,
   gouraudShade,
   mixUv,
   perspectiveUv,
@@ -137,35 +139,98 @@ describe('atlas sampling helpers', () => {
   });
 });
 
-describe('gouraudShade', () => {
+describe('gouraudShade (normalised: facing the camera = 1, turned away = darker)', () => {
   const light = [0, 0, 1] as const;
-  it('is ambient + diffuse * max(n.l, 0)', () => {
-    expect(gouraudShade([0, 0, 1], light, 0.4, 0.6)).toBeCloseTo(1);
-    expect(gouraudShade([0, 1, 0], light, 0.4, 0.6)).toBeCloseTo(0.4); // grazing: only ambient
-    expect(gouraudShade([0, 0, -1], light, 0.4, 0.6)).toBeCloseTo(0.4); // facing away: no negative light
-    expect(gouraudShade([0, 0.6, 0.8], light, 0.4, 0.6)).toBeCloseTo(0.4 + 0.6 * 0.8);
+  const tilt = (deg: number, towards: readonly [number, number] = [1, 0]): [number, number, number] => {
+    const r = (deg * Math.PI) / 180;
+    return [Math.sin(r) * towards[0], Math.sin(r) * towards[1], Math.cos(r)];
+  };
+
+  it('is exactly 1 for a surface facing the camera, whatever the floor and the light direction', () => {
+    for (const floor of [0, 0.3, 0.55, 0.9]) {
+      expect(gouraudShade([0, 0, 1], light, floor)).toBe(1);
+      expect(gouraudShade([0, 0, 1], DEFAULT_LIGHT.toLight, floor)).toBe(1);
+      expect(gouraudShade([0, 0, 7], DEFAULT_LIGHT.toLight, floor)).toBe(1); // the normal is normalised first
+    }
   });
-  it('normalises the normal', () => {
-    expect(gouraudShade([0, 0, 5], light, 0.4, 0.6)).toBeCloseTo(1);
+  it('falls from 1 to the floor as the surface turns away: floor + (1 - floor) * cos for a light on the view axis', () => {
+    expect(gouraudShade(tilt(60), light, 0.4)).toBeCloseTo(0.4 + 0.6 * 0.5, 12);
+    expect(gouraudShade(tilt(30), light, 0.4)).toBeCloseTo(0.4 + 0.6 * Math.cos(Math.PI / 6), 12);
+    expect(gouraudShade([0, 1, 0], light, 0.4)).toBeCloseTo(0.4, 12); // edge on: only the floor
+    expect(gouraudShade([0, 0, -1], light, 0.4)).toBeCloseTo(0.4, 12); // facing away: no negative light
+  });
+  it('has a fully lit plateau: with fullLit f, anything at or above f times the frontal Lambert term is exactly 1', () => {
+    expect(gouraudShade(tilt(60), light, 0.4, 0.5)).toBe(1); // cos 60 = 0.5 = the plateau edge
+    expect(gouraudShade(tilt(45), light, 0.4, 0.5)).toBe(1);
+    expect(gouraudShade(tilt(75), light, 0.4, 0.5)).toBeCloseTo(0.4 + 0.6 * (Math.cos((75 * Math.PI) / 180) / 0.5), 12);
+    expect(gouraudShade(tilt(90), light, 0.4, 0.5)).toBeCloseTo(0.4, 12);
+    expect(gouraudShade(tilt(60), light, 0.4)).toBeCloseTo(0.7, 12); // fullLit defaults to 1: no plateau
+  });
+  it('never exceeds 1, never goes below the floor, and is monotone in the tilt', () => {
+    let previous = 1;
+    for (let deg = 0; deg <= 180; deg += 5) {
+      const v = gouraudShade(tilt(deg, [-0.6, 0.8]), DEFAULT_LIGHT.toLight, 0.55);
+      expect(v).toBeLessThanOrEqual(1);
+      expect(v).toBeGreaterThanOrEqual(0.55 - 1e-12);
+      if (deg > 25) expect(v).toBeLessThanOrEqual(previous + 1e-12); // past the light's own tilt, only darker
+      previous = v;
+    }
   });
 });
 
 describe('DEFAULT_LIGHT', () => {
-  it('is a unit direction from the camera\'s upper left, towards the viewer', () => {
+  it('is a unit direction from the camera\'s upper left, close to the view direction', () => {
     const [x, y, z] = DEFAULT_LIGHT.toLight;
     expect(Math.hypot(x, y, z)).toBeCloseTo(1, 12);
     expect(x).toBeLessThan(0); // left
     expect(y).toBeGreaterThan(0); // up
-    expect(z).toBeGreaterThan(0); // towards the camera
+    expect(z).toBeGreaterThan(0.93); // within about 20 degrees of the view axis: a small bias, not a side light
   });
-  it('leaves a face looking straight at the camera at about its own brightness', () => {
-    const s = gouraudShade([0, 0, 1], DEFAULT_LIGHT.toLight, DEFAULT_LIGHT.ambient, DEFAULT_LIGHT.diffuse);
-    expect(s).toBeGreaterThan(0.95);
-    expect(s).toBeLessThan(1.05);
+  it('keeps a face looking straight at the camera at exactly its own brightness', () => {
+    expect(gouraudShade([0, 0, 1], DEFAULT_LIGHT.toLight, DEFAULT_LIGHT.ambient, DEFAULT_LIGHT.fullLit)).toBe(1);
   });
-  it('darkens surfaces turned away from the light but never to black', () => {
-    const away = gouraudShade([0.8, -0.5, 0.33], DEFAULT_LIGHT.toLight, DEFAULT_LIGHT.ambient, DEFAULT_LIGHT.diffuse);
-    expect(away).toBeCloseTo(DEFAULT_LIGHT.ambient, 12);
-    expect(DEFAULT_LIGHT.ambient).toBeGreaterThan(0.3);
+  it('darkens a surface turned 60 degrees away, but never below the floor (never near black)', () => {
+    const r = Math.PI / 3;
+    const [lx, ly] = DEFAULT_LIGHT.toLight;
+    const len = Math.hypot(lx, ly);
+    const { toLight, ambient, fullLit } = DEFAULT_LIGHT;
+    const away = gouraudShade([(-lx / len) * Math.sin(r), (-ly / len) * Math.sin(r), Math.cos(r)], toLight, ambient, fullLit);
+    const towards = gouraudShade([(lx / len) * Math.sin(r), (ly / len) * Math.sin(r), Math.cos(r)], toLight, ambient, fullLit);
+    expect(away).toBeLessThan(towards); // the directional bias: shape reads
+    expect(away).toBeLessThan(0.9);
+    expect(away).toBeGreaterThanOrEqual(ambient);
+    expect(towards).toBeLessThanOrEqual(1);
+    expect(ambient).toBeGreaterThanOrEqual(0.5);
+    expect(ambient).toBeLessThan(1);
+    expect(fullLit).toBeGreaterThan(0.3);
+    expect(fullLit).toBeLessThanOrEqual(1);
+    expect(gouraudShade([-lx, -ly, 0], toLight, ambient, fullLit)).toBeGreaterThanOrEqual(ambient);
+  });
+  it('has no separate diffuse term any more', () => {
+    expect('diffuse' in DEFAULT_LIGHT).toBe(false);
+  });
+});
+
+describe('flat shading (one normal per triangle)', () => {
+  it('faceNormal is the unit normal of a triangle that is counter-clockwise on screen: it faces the camera (+z)', () => {
+    const n = faceNormal([0, 0, -2], [1, 0, -2], [0, 1, -2]);
+    expect(n[0]).toBeCloseTo(0, 12);
+    expect(n[1]).toBeCloseTo(0, 12);
+    expect(n[2]).toBeCloseTo(1, 12);
+    const tilted = faceNormal([0, 0, -2], [1, 0, -2.5], [0, 1, -2]); // right edge further away: the surface faces right
+    expect(Math.hypot(...tilted)).toBeCloseTo(1, 12);
+    expect(tilted[0]).toBeGreaterThan(0);
+    expect(tilted[2]).toBeGreaterThan(0);
+  });
+  it('flatShade equals gouraudShade of the face normal: 1 facing the camera, darker tilted away from the light', () => {
+    const light = DEFAULT_LIGHT;
+    expect(flatShade([0, 0, -2], [1, 0, -2], [0, 1, -2], light.toLight, light.ambient, light.fullLit)).toBe(1);
+    const away: [number, number, number][] = [[0, 0, -2], [1, 0, -2 - 1.7], [0, 1, -2]]; // right edge further away: faces right (about 60 degrees), away from the upper-left light
+    const n = faceNormal(...(away as [typeof away[0], typeof away[0], typeof away[0]]));
+    expect(flatShade(away[0]!, away[1]!, away[2]!, light.toLight, light.ambient, light.fullLit)).toBeCloseTo(
+      gouraudShade(n, light.toLight, light.ambient, light.fullLit),
+      12,
+    );
+    expect(flatShade(away[0]!, away[1]!, away[2]!, light.toLight, light.ambient, light.fullLit)).toBeLessThan(0.95);
   });
 });
