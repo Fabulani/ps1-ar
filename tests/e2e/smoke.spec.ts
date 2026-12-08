@@ -31,7 +31,7 @@ test('controls: keyboard shortcuts switch presets and toggle parts', async ({ pa
   expect(await page.evaluate(() => window.__ps1!.factor)).toBe(1);
   await page.keyboard.press('1');
   expect(await page.evaluate(() => window.__ps1!.parts)).toMatchObject({ rows: 450, colorLevels: 64 });
-  await expect(page.locator('.lil-gui')).toBeVisible();
+  await expect(page.locator('.lil-gui.lil-root')).toBeVisible(); // the root panel (it also holds the nested "face" folder)
 });
 
 test.describe('rendering failures show an on-screen message instead of a blank page', () => {

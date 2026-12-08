@@ -17,7 +17,9 @@ function lumaVariance(f: Frame): number {
 test('camera source: fake media stream reaches ready with no console errors', async ({ page }) => {
   const errors: string[] = [];
   page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text());
+    // The face tracker starts in the background and MediaPipe reports "INFO: Created TensorFlow Lite XNNPACK delegate"
+    // through console.error; that is a log line, not an error.
+    if (m.type() === 'error' && !m.text().startsWith('INFO:')) errors.push(m.text());
   });
   page.on('pageerror', (e) => errors.push(e.message));
 

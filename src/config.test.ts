@@ -34,4 +34,15 @@ describe('parseConfig', () => {
     expect(c.parts.colorLevels).toBe(8);
     expect(parseConfig('?rows=-4').parts.rows).toBe(PRESETS.RETRO_PLUS.rows);
   });
+  it('selects the tracking delegate (?delegate=cpu forces the CPU path)', () => {
+    expect(parseConfig('').forceCpu).toBe(false);
+    expect(parseConfig('?delegate=cpu').forceCpu).toBe(true);
+    expect(parseConfig('?delegate=CPU').forceCpu).toBe(true);
+    expect(parseConfig('?delegate=gpu').forceCpu).toBe(false);
+  });
+  it('selects test pages with ?test=', () => {
+    expect(parseConfig('').test).toBeNull();
+    expect(parseConfig('?test=ps1mesh').test).toBe('ps1mesh');
+    expect(parseConfig('?test=bogus').test).toBeNull();
+  });
 });

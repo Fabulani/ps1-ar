@@ -49,3 +49,10 @@ describe('Ps1Pipeline source ownership', () => {
   });
 });
 
+describe('Ps1Pipeline hooks for 3D content', () => {
+  it('has no source texture before the first frame, and no beforeScene callbacks', () => {
+    const p = new Ps1Pipeline(fakeRenderer, fakeSource(), PRESETS.RETRO_PLUS);
+    expect(p.sourceTexture).toBeNull();
+    expect(p.beforeScene).toEqual([]);
+  });
+});

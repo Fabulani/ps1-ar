@@ -8,8 +8,10 @@ import { PatternSource } from './input/PatternSource';
 import { createRenderer, WebGl2UnavailableError, type AppRenderer } from './render/createRenderer';
 import type { VideoFit } from './render/coverFit';
 import { Ps1Pipeline } from './render/Ps1Pipeline';
+import { FaceRig } from './face/FaceRig';
 import type { PsxParts } from './psx/parts';
 import { createControls } from './ui/Controls';
+import { addFaceControls } from './ui/faceControls';
 import { hideStatus, showStatus } from './ui/status';
 
 const canvas = document.getElementById('app');
@@ -84,6 +86,7 @@ function run(source: FrameSource): void {
   }
 
   let pipeline: Ps1Pipeline;
+  let faceRig: FaceRig | null = null;
   let failed = false;
   const fail = (e: unknown): void => {
     if (failed) return;
@@ -91,6 +94,7 @@ function run(source: FrameSource): void {
     console.error(e);
     showStatus(RENDER_ERROR_MESSAGE, reload);
     try {
+      faceRig?.dispose();
       pipeline?.dispose(); // also stops the camera
     } catch {
       /* already broken */
@@ -120,9 +124,15 @@ function run(source: FrameSource): void {
     onChange: (parts) => pipeline.setParts(parts),
   });
 
+  // Face tracking + the PS1 face mesh. The `?test=ps1mesh` page has no face; the pattern source is never tracked.
+  const rig = config.test === null ? new FaceRig(pipeline, source, { forceCpu: config.forceCpu }) : null;
+  faceRig = rig;
+  if (rig) addFaceControls(controls.gui, rig.options, (o) => rig.set(o));
+
   const loop = (t: number) => {
     if (failed) return;
     try {
+      rig?.frame(t);
       pipeline.render(t);
     } catch (e) {
       fail(e);
@@ -152,6 +162,7 @@ function run(source: FrameSource): void {
     setParts(p: Partial<PsxParts>) {
       controls.set({ ...pipeline.parts, ...p }, 'CUSTOM');
     },
+    ...(rig ? { face: rig.debug } : {}),
     readPixels() {
       pipeline.render(performance.now());
       const gl = renderer.getContext();
@@ -162,7 +173,15 @@ function run(source: FrameSource): void {
       return { width: w, height: h, base64: bytesToBase64(buf) };
     },
   };
-  window.__ps1 = debug;
+  if (config.test === 'ps1mesh') {
+    // Shader pixel tests: the mesh hook must exist before the page reports ready.
+    void import('./debug/meshTest').then((m) => {
+      m.installMeshTest(pipeline);
+      window.__ps1 = debug;
+    });
+  } else {
+    window.__ps1 = debug;
+  }
 }
 
 void start();

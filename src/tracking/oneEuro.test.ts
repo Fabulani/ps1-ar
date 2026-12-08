@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OneEuroFilter, OneEuroFilterArray } from './oneEuro';
+import { OneEuroFilter, OneEuroFilterArray, SMOOTHING_OFF } from './oneEuro';
 
 const HZ = 30;
 const dt = 1 / HZ;
@@ -118,5 +118,15 @@ describe('OneEuroFilterArray', () => {
     const v = new Float32Array([1]);
     arr.filter(v, dt);
     expect(v[0]!).toBeGreaterThan(0.99);
+  });
+});
+
+describe('SMOOTHING_OFF', () => {
+  it('lets a 30 Hz landmark through (almost) unchanged, so the filter can be switched off at runtime', () => {
+    const arr = new OneEuroFilterArray(1, SMOOTHING_OFF);
+    arr.filter(new Float32Array([0]), 0);
+    const v = new Float32Array([0.01]);
+    arr.filter(v, 1 / 30);
+    expect(v[0]!).toBeGreaterThan(0.00999);
   });
 });

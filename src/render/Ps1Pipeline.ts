@@ -46,6 +46,12 @@ export class Ps1Pipeline {
   readonly camera3d = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
   /** Low-res target size in pixels, for vertex snapping (live; updated on resize / parts change). */
   readonly lowResSize = new THREE.Vector2(1, 1);
+  /**
+   * Callbacks run every frame after the layout and the source texture are current and before the low-res target is
+   * drawn: where 3D content updates its geometry and uniforms from `videoFit` / `camera3d` / `lowResSize`, and may render
+   * into its own targets (the pipeline binds its own target afterwards).
+   */
+  readonly beforeScene: Array<(renderer: THREE.WebGLRenderer) => void> = [];
 
   private _parts: PsxParts;
   private _factor = 1;
@@ -134,6 +140,11 @@ export class Ps1Pipeline {
     return this._videoFit;
   }
 
+  /** The texture the background pass samples (the current camera frame, NoColorSpace), or null before the first frame. */
+  get sourceTexture(): THREE.Texture | null {
+    return this.texture;
+  }
+
   setParts(parts: PsxParts): void {
     this._parts = { ...parts };
     this.layout();
@@ -153,10 +164,13 @@ export class Ps1Pipeline {
     this.layout();
     this.source.update(timeMs);
 
+    const haveSource = this.updateSourceTexture();
+    for (const callback of this.beforeScene) callback(r);
+
     r.setRenderTarget(this.target);
     r.setClearColor(this.clear, 1);
     r.clear();
-    if (this.updateSourceTexture()) r.render(this.bgScene, this.quadCamera);
+    if (haveSource) r.render(this.bgScene, this.quadCamera);
     if (this.scene3d.children.length > 0) {
       r.clearDepth();
       r.render(this.scene3d, this.camera3d);

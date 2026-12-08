@@ -14,10 +14,74 @@ export interface Ps1Debug {
   setParts(p: Partial<PsxParts>): void;
   /** Render a frame and read the canvas back synchronously. RGBA, bottom-left origin, base64. */
   readPixels(): { width: number; height: number; base64: string };
+  /** Face mesh state (absent on the `?test=ps1mesh` page). */
+  readonly face?: FaceDebug;
+}
+
+/** `window.__ps1.face`: live state of the face mesh (see main.ts). */
+export interface FaceDebug {
+  /** The mesh is drawn this frame (tracking has a face and "show mesh" is on). */
+  readonly visible: boolean;
+  /** Triangles of the decimated face mesh. */
+  readonly triangles: number;
+  readonly vertices: number;
+  /** Tracking delegate in use; null while there is no tracker (pattern source, still loading, or failed). */
+  readonly delegate: 'GPU' | 'CPU' | null;
+  /** Detections run so far (with or without a face). */
+  readonly detections: number;
+  /** Detections that found a face. */
+  readonly withFace: number;
+  /** CPU time of the last detection in ms. */
+  readonly lastMs: number;
+  /** Face-atlas bakes so far. */
+  readonly bakes: number;
+  /** Atlas size in texels per side. */
+  readonly atlasSize: number;
+  /** NDC bounding box [minX, minY, maxX, maxY] of the mesh in the low-res target, or null without a face. */
+  readonly bounds: [number, number, number, number] | null;
+  /** Failure of the tracker (asset load etc.), if any. */
+  readonly error: string | null;
+  /** Change the face options (the same ones as the "face" panel folder). */
+  set(options: Partial<FaceOptions>): void;
+}
+
+export interface FaceOptions {
+  showMesh: boolean;
+  lighting: boolean;
+  atlasSize: number;
+  depthScale: number;
+  smoothing: boolean;
+  trackingHz: number;
+}
+
+/** One vertex of a `?test=ps1mesh` mesh: where it lands (NDC), its clip w, atlas UV and optional normal (view space). */
+export interface MeshTestVertex {
+  ndc: [number, number];
+  w: number;
+  uv: [number, number];
+  normal?: [number, number, number];
+}
+
+/** A mesh for the shader pixel tests, drawn with the PS1 material (see src/debug/meshTest.ts). */
+export interface MeshTestSpec {
+  vertices: MeshTestVertex[];
+  /** Counter-clockwise on screen. */
+  triangles: [number, number, number][];
+  atlasSize: number;
+  /** RGBA bytes, row 0 = bottom row (v = 0). */
+  atlasRgba: number[];
+  /** Gouraud lighting (default off). */
+  lighting?: boolean;
+}
+
+export interface MeshTestApi {
+  show(spec: MeshTestSpec): void;
+  hide(): void;
 }
 
 declare global {
   interface Window {
     __ps1?: Ps1Debug;
+    __ps1mesh?: MeshTestApi;
   }
 }

@@ -20,6 +20,9 @@ export interface OneEuroParams {
 /** Conservative defaults for normalised landmark coordinates sampled at ~30 Hz. */
 export const DEFAULT_LANDMARK_SMOOTHING: OneEuroParams = { minCutoff: 2, beta: 20, dCutoff: 1 };
 
+/** Parameters under which the filter is (practically) a pass-through: a 10 kHz cutoff at 30 Hz sampling gives alpha ~ 0.9995. */
+export const SMOOTHING_OFF: OneEuroParams = { minCutoff: 10_000, beta: 0, dCutoff: 1 };
+
 function smoothingFactor(cutoffHz: number, dt: number): number {
   const tau = 1 / (2 * Math.PI * cutoffHz);
   return 1 / (1 + tau / dt);
