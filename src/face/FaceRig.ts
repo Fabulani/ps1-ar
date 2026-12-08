@@ -43,6 +43,7 @@ export class FaceRig {
   private error: string | null = null;
   private readonly video: HTMLVideoElement | null;
   private disposed = false;
+  private trackingOn = true;
 
   constructor(
     private readonly pipeline: Ps1Pipeline,
@@ -52,14 +53,14 @@ export class FaceRig {
     Object.assign(this.options, config.options);
     this.mesh = new FaceMesh(pipeline, this.options.atlasSize, this.options.detail);
     this.applyMeshOptions();
-    this.video = source.kind === 'camera' && source.element instanceof HTMLVideoElement ? source.element : null;
+    this.video = source.tracked && source.element instanceof HTMLVideoElement ? source.element : null;
     if (this.video) void this.startTracker();
   }
 
   /** Track (if a detection is due) and feed the mesh. Cheap when nothing is due. */
   frame(nowMs: number): void {
     const { tracker, video } = this;
-    if (!tracker || !video) return;
+    if (!tracker || !video || !this.trackingOn) return;
     const outcome = tracker.update(video, nowMs);
     const face = tracker.face; // null once the face has been missing for a while
     if (outcome === 'detected' && face) this.mesh.update(face.landmarks);
@@ -139,6 +140,25 @@ export class FaceRig {
   /** The latest tracked face (landmarks, pose matrix, aspect), or null while there is none or it was lost. Read-only; reused between detections. */
   get face(): TrackedFace | null {
     return this.tracker?.face ?? null;
+  }
+
+  /** Detections run so far (0 until the tracker exists). Allocation-free: the perf probe reads it every frame. */
+  get detectionCount(): number {
+    return this.tracker?.detectionCount ?? 0;
+  }
+
+  /**
+   * Face tracking on or off (default on). Off: {@link frame} skips detection altogether (no detectForVideo, no mesh
+   * update) and the mesh is hidden; the benchmark's "notrack" variants use it. Not a user option or part of a preset.
+   */
+  get trackingEnabled(): boolean {
+    return this.trackingOn;
+  }
+
+  set trackingEnabled(on: boolean) {
+    if (this.trackingOn === on) return;
+    this.trackingOn = on;
+    if (!on) this.mesh.clear();
   }
 
   /** Tracker statistics for a perf overlay (null until the tracker exists). */

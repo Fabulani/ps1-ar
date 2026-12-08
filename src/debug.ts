@@ -3,6 +3,9 @@ import type { FaceDetail } from './face/ps1Face';
 import type { PsxParts } from './psx/parts';
 import type { PresetName } from './psx/presets';
 import type { Rect, ViewName } from './render/ViewLayout';
+import type { BenchProgress } from './perf/BenchRunner';
+import type { PerfSnapshot } from './perf/FrameProbe';
+import type { TimerMode } from './perf/GpuTimer';
 
 /** Debug / test surface exposed as `window.__ps1`. */
 export interface Ps1Debug {
@@ -35,6 +38,28 @@ export interface Ps1Debug {
   readonly inset: InsetDebug | null;
   /** Switch the model inset on or off (the "model inset" panel checkbox). Off puts the camera back in the main view. */
   setInset(on: boolean): void;
+  /** Frame-time statistics and benchmark runs (see src/perf). */
+  readonly perf: PerfDebug;
+}
+
+/** `window.__ps1.perf`: the perf overlay's numbers and the benchmark runs. */
+export interface PerfDebug {
+  /** Current p50 / p95 per metric over the rolling window, plus fps, tracking fps and drops. */
+  readonly stats: PerfSnapshot;
+  /** 'gpu-timer' (EXT_disjoint_timer_query_webgl2) or 'cpu' (no GPU timer: CPU time around the submit only). */
+  readonly mode: TimerMode;
+  readonly running: boolean;
+  /** Variant, phase and elapsed / total seconds while a run is going, else null. */
+  readonly progress: BenchProgress | null;
+  /** The CSV of the last completed run, or null. */
+  readonly lastCsv: string | null;
+  /** The replay source (`source=replay`): runs restart it from its first frame; null for other sources. */
+  readonly replay: { restart(): Promise<void> } | null;
+  /** Run once (default `?benchSeconds=` or 15 s) with the current settings; downloads the CSV and resolves with it (null if cancelled). */
+  run(seconds?: number): Promise<string | null>;
+  /** Run the four variants (rows 240 / 480 x tracking on / off), each `seconds` (default as above); the settings are restored afterwards. */
+  runVariants(seconds?: number): Promise<string | null>;
+  cancel(): void;
 }
 
 /** `window.__ps1.inset`: where the inset is. */

@@ -198,6 +198,11 @@ export class FaceTracker {
     return this.lastFaceMs === null ? Infinity : nowMs - this.lastFaceMs;
   }
 
+  /** Detections run so far. Unlike {@link stats} this allocates nothing, so it can be read every frame (the perf probe does). */
+  get detectionCount(): number {
+    return this.detections;
+  }
+
   get stats(): TrackerStats {
     const d = this.durations;
     let sum = 0;

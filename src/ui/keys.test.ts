@@ -14,6 +14,10 @@ describe('keyAction', () => {
     expect(keyAction('m')).toEqual({ type: 'swapView' });
     expect(keyAction('M')).toEqual({ type: 'swapView' });
   });
+  it('maps T to toggling the performance overlay, case-insensitively', () => {
+    expect(keyAction('t')).toEqual({ type: 'togglePerf' });
+    expect(keyAction('T')).toEqual({ type: 'togglePerf' });
+  });
   it('ignores the number keys (no presets any more) and other keys', () => {
     for (const k of ['1', '2', '3', '4', '5', 'x', 'Enter']) expect(keyAction(k), k).toBeNull();
   });

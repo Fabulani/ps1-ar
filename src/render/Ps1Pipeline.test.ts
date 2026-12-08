@@ -16,6 +16,7 @@ const fakeRenderer = {
 function fakeSource(): FrameSource & { disposed: number } {
   const s = {
     kind: 'pattern' as const,
+    tracked: false,
     element: {} as HTMLCanvasElement,
     width: 640,
     height: 480,

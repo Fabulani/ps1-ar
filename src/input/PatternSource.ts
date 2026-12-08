@@ -9,6 +9,7 @@ import type { Facing, FrameSource } from './FrameSource';
  */
 export class PatternSource implements FrameSource {
   readonly kind = 'pattern' as const;
+  readonly tracked = false;
   readonly element: HTMLCanvasElement;
   readonly facing: Facing = 'none';
   readonly dynamic: boolean;

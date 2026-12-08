@@ -6,6 +6,7 @@ import { CameraSource } from './input/CameraSource';
 import { CameraError, describeCameraError } from './input/cameraError';
 import type { FrameSource } from './input/FrameSource';
 import { PatternSource } from './input/PatternSource';
+import { ReplaySource } from './input/ReplaySource';
 import { createRenderer, WebGl2UnavailableError, type AppRenderer } from './render/createRenderer';
 import type { VideoFit } from './render/coverFit';
 import { ModelView } from './render/ModelView';
@@ -15,14 +16,19 @@ import { FaceRig } from './face/FaceRig';
 import { HeadRig } from './face/HeadRig';
 import type { PsxParts } from './psx/parts';
 import { PRESETS, type PresetName } from './psx/presets';
+import { PerfSession } from './perf/PerfSession';
+import { parsePerfParams } from './perf/params';
 import { createControls } from './ui/Controls';
 import { addFaceControls } from './ui/faceControls';
+import { addPerfControls } from './ui/perfControls';
 import { hideStatus, showStatus } from './ui/status';
 
 const canvas = document.getElementById('app');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('#app canvas not found');
 
 const config = parseConfig(window.location.search);
+/** ?perf=1 (overlay on at start) and ?benchSeconds=N, parsed apart from the app config. */
+const perfParams = parsePerfParams(window.location.search);
 /** ?mirror=1 mirrors the pattern source like the selfie camera (test hook for the mirror path). */
 const patternMirror = new URLSearchParams(window.location.search).get('mirror') === '1';
 
@@ -51,9 +57,9 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 async function openSource(): Promise<FrameSource> {
-  return config.source === 'pattern'
-    ? new PatternSource(config.pattern, config.grey, 640, 480, patternMirror)
-    : CameraSource.create();
+  if (config.source === 'pattern') return new PatternSource(config.pattern, config.grey, 640, 480, patternMirror);
+  if (config.source === 'replay') return ReplaySource.create(config.replay);
+  return CameraSource.create();
 }
 
 async function start(): Promise<void> {
@@ -151,6 +157,7 @@ function run(source: FrameSource): void {
     return computeInset({ w: pipeline.lowResSize.x, h: pipeline.lowResSize.y }, { w: cssW, h: cssH }, cell);
   };
 
+  let perf: PerfSession | null = null; // created below, once the face rig exists; key T reaches it through this
   const controls = createControls({
     parts: config.parts,
     preset: config.preset,
@@ -161,6 +168,7 @@ function run(source: FrameSource): void {
       viewState.inset = on;
       if (!on) viewState.view = 'camera'; // nothing to swap to
     },
+    onTogglePerf: () => perf?.toggleOverlay(),
     onSwapView: () => {
       if (viewState.inset) viewState.view = swapView(viewState.view);
     },
@@ -207,14 +215,55 @@ function run(source: FrameSource): void {
   if (rig) addFaceControls(controls.gui, rig.options, (o) => rig.set(o));
   // The live head replaces the placeholder in the model view (camera sources only: the pattern source has no face, so it keeps
   // the placeholder); it is only fed while that view is drawn. There is no `config.mirror`, so the head is always mirrored.
-  if (rig && source.kind === 'camera') headRig = new HeadRig(rig, renderer, model, true);
+  if (rig && source.tracked) headRig = new HeadRig(rig, renderer, model, true);
+
+  // Frame-time overlay, CSV export and benchmark runs (src/perf). Tracking can be switched off for the "notrack" variants.
+  const session = new PerfSession({
+    gl: renderer.getContext() as WebGL2RenderingContext, // createRenderer only returns WebGL2 contexts
+    surface,
+    source,
+    getParts: () => ({ ...pipeline.parts }),
+    setParts: (p) => controls.set(p),
+    getPreset: () => controls.preset,
+    lowRes: () => ({ w: pipeline.lowResSize.x, h: pipeline.lowResSize.y }),
+    tracking: rig
+      ? {
+          getEnabled: () => rig.trackingEnabled,
+          setEnabled: (on) => {
+            rig.trackingEnabled = on;
+          },
+          detectionCount: () => rig.detectionCount,
+          options: () => ({ ...rig.options }),
+          delegate: () => rig.debug.delegate,
+        }
+      : undefined,
+    benchSeconds: perfParams.benchSeconds,
+  });
+  perf = session;
+  const perfPanel = addPerfControls(
+    controls.gui,
+    { overlay: false, benchSeconds: perfParams.benchSeconds },
+    {
+      onOverlay: (on) => session.setOverlay(on),
+      run: () => void session.run().catch((e: unknown) => console.error(e)),
+      runVariants: () => void session.runVariants().catch((e: unknown) => console.error(e)),
+      cancel: () => session.cancel(),
+    },
+  );
+  session.onStatus = perfPanel.setProgress;
+  session.onOverlayChange = perfPanel.setOverlay;
+  if (perfParams.overlay) session.setOverlay(true);
 
   const loop = (t: number) => {
     if (failed) return;
     try {
+      session.trackStart();
       rig?.frame(t);
+      session.trackEnd();
       if (viewState.inset) model.update(t, viewState.view === 'model' ? pipeline.lowResSize.x / pipeline.lowResSize.y : 1);
+      session.renderStart();
       pipeline.render(t);
+      session.renderEnd(t);
     } catch (e) {
       fail(e);
       return;
@@ -268,6 +317,29 @@ function run(source: FrameSource): void {
     },
     setInset(on: boolean) {
       controls.setInset(on);
+    },
+    perf: {
+      get stats() {
+        return session.stats;
+      },
+      get mode() {
+        return session.mode;
+      },
+      get running() {
+        return session.running;
+      },
+      get progress() {
+        return session.progress;
+      },
+      get lastCsv() {
+        return session.lastCsv;
+      },
+      get replay() {
+        return window.__replay ?? null;
+      },
+      run: (seconds) => session.run(seconds),
+      runVariants: (seconds) => session.runVariants(seconds),
+      cancel: () => session.cancel(),
     },
     readPixels() {
       pipeline.render(performance.now());

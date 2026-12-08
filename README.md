@@ -49,6 +49,15 @@ one-pixel snap hides inside the pixelation (a vertex moves by at most half a pix
 see), so custom snaps to a coarser grid, and the jitter is visible. And a 256 texel atlas is sharper up close, where the
 128 texel one is softer.
 
+## Replay mode
+
+`?source=replay` plays a fixed face video instead of the live camera, so benchmarks run the same input on every device. It is
+mirrored, tracked and textured exactly like the selfie camera. The clip lives in `public/replay/` as `face.webm` (with an optional
+`face.mp4` for Safari); it is the author's own recording and is added separately, so the folder holds only a `.gitkeep` until then.
+`?replay=<url>` overrides the clip (same-origin or relative URLs only). A missing clip shows "Replay clip not found". From the
+console, `window.__replay.restart()` seeks to the first frame and keeps playing. The e2e clip is `tests/fixtures/replay.webm`,
+built from the face fixture by `scripts/make-replay-fixture.sh` (needs ffmpeg).
+
 ## The face
 
 The front camera's face is tracked with MediaPipe's Face Landmarker and drawn as a low-poly PS1-style mesh on top of the
@@ -103,6 +112,47 @@ camera, so it gets the same pixelation, vertex snap, dither and colour levels.
 - `window.__ps1.view` is `'camera'` or `'model'`, `setView(v)` changes it, and `inset` is the rect in low-res pixels (origin
   bottom-left) and in css pixels (origin top-left), or `null` while the inset is off.
 
+## Performance and benchmarks
+
+**Overlay.** Key `T`, the "T overlay" checkbox in the panel's "perf" folder, or `?perf=1` (starts it on; it is off by default)
+shows a small monospace box at the bottom left, refreshed 4 times a second, over a rolling window of the last 300 frames:
+p50 / p95 in ms of `track` (the tracking step: detection, landmark filtering and mesh update; only frames where a detection ran
+count), `render cpu` (time spent in `pipeline.render`, i.e. submitting the GL commands), `gpu` (or `gpu n/a`) and `frame` (time
+between two animation frames); then `fps` (1000 / mean frame time), `track fps` (detections per second) and `drops`
+(dropped frames in the window), the timer mode, and a progress line during a run. Percentiles are nearest-rank (the value at
+rank ceil(p/100 * n) of the sorted samples, no interpolation).
+
+**Runs.** The "perf" folder has `run 15 s`, `run variants (60 s)`, `cancel` and a read-only progress line; the same are
+`window.__ps1.perf.run(seconds?)`, `runVariants(seconds?)` and `cancel()`. A run warms up for 2 s (not recorded), then records
+every frame for 15 s. The variants run records 4 x 15 s, each after its own 2 s warm-up (68 s in all): `rows240-track`,
+`rows480-track`, `rows240-notrack` and `rows480-notrack`. A variant sets `rows` (with pixelate on) and switches face tracking
+on or off ("off" skips detection altogether and hides the mesh); the original look settings and tracking state are put back
+when the run ends, is cancelled or fails. `rows` above the screen's height in pixels make no difference (the pixel factor stops at 1).
+`?benchSeconds=N` (0.1 to 600) sets the recording length of every run and variant and scales the warm-up down to `min(2, N/5)`
+seconds. When the source is `replay`, the clip restarts from its first frame at the start of every run and variant. For
+numbers that can be compared between devices use `?source=replay`: the live camera and `?source=pattern` have no face to
+track (pattern) or a different one every time (camera). When a run ends the CSV downloads as
+`ps1ar-run-<UTC timestamp>.csv` (`ps1ar-variants-...` for the variants) and stays in `window.__ps1.perf.lastCsv`;
+`window.__ps1.perf.stats`, `mode`, `running` and `progress` read the live state.
+
+**The CSV.** Comment lines (`# key: value`) first: date, user agent, screen size, devicePixelRatio, canvas css size, video
+resolution, low-res target size, preset, look parts (JSON), face options (JSON), tracking delegate (GPU / CPU / none),
+timer mode, source (camera, pattern or replay), variant, warm-up and duration, and for each variant its low-res size,
+tracking on/off and parts. Then the header row `variant,frame,t_ms,frame_ms,track_ms,render_cpu_ms,gpu_ms,detected,dropped` and one row per
+recorded frame (`track_ms` only where a detection ran, `gpu_ms` empty where no GPU time is available; `t_ms` counts from the first
+recorded frame of the variant). It ends with `# summary <variant> ...` lines: p50 / p95 / mean / n of each metric, then fps,
+tracking_fps, frames, drops and drop_pct. Everything but the data rows is a `#` comment, so a CSV reader that skips `#` lines gets a plain table.
+
+**Timer modes.** `gpu-timer`: GPU time of `pipeline.render` from `EXT_disjoint_timer_query_webgl2`, read a few frames late through
+a small pool of queries (a frame's `gpu_ms` fills in when its result arrives; results are discarded if the GPU reports a
+disjoint event, and a measurement is skipped if every query is still in flight). `cpu`: the extension is missing (Safari, some
+mobile browsers), so there is no GPU time; only `render cpu` is measured, which is the cost of submitting the work and not of
+executing it. `gl.finish()` is never called. The overlay and the CSV (`# timer_mode:`) say which mode was used.
+
+**Dropped.** A frame is dropped when its frame time is more than 1.5 x the median frame time of the rolling window (the median
+is refreshed every 8 frames; nothing is flagged before 5 frames are known, and a new variant starts with an empty window).
+It is a relative measure: a steady 30 fps counts as no drops, a stutter inside 60 fps does.
+
 ## Assets
 
 MediaPipe's WebAssembly runtime and the Face Landmarker model are self-hosted (no CDN at runtime) under
@@ -126,6 +176,6 @@ Look conventions follow the author's psx-filter Godot add-on.
 
 ```sh
 npm test            # unit tests (Vitest)
-npm run test:e2e    # end-to-end tests (Playwright: smoke, camera, shader pixel tests, PS1 mesh material, face mesh, model view; builds and serves the app)
+npm run test:e2e    # end-to-end tests (Playwright: smoke, camera, shader pixel tests, PS1 mesh material, face mesh, model view, perf overlay and benchmarks; builds and serves the app)
 npm run test:e2e:tracking   # only the face-tracking e2e, on its own port and build directory (fake camera plays tests/fixtures/face.y4m)
 ```

@@ -10,6 +10,7 @@ function isFacing(v: unknown): v is Facing {
 /** getUserMedia front camera exposed as a FrameSource. Use `CameraSource.create()`. */
 export class CameraSource implements FrameSource {
   readonly kind = 'camera' as const;
+  readonly tracked = true;
   readonly dynamic = false;
   /** Called if the camera stream stops (unplugged, taken over by another app, OS interruption). */
   onEnded: (() => void) | null = null;

@@ -31,6 +31,8 @@ interface ControlsOptions {
   onInset?(on: boolean): void;
   /** Key M: swap the camera and model views. */
   onSwapView?(): void;
+  /** Key T: show or hide the performance overlay. */
+  onTogglePerf?(): void;
 }
 
 function isTypingTarget(t: EventTarget | null): boolean {
@@ -40,7 +42,7 @@ function isTypingTarget(t: EventTarget | null): boolean {
 /** lil-gui panel (collapsed and compact on phones) plus desktop keyboard shortcuts. */
 export function createControls(opts: ControlsOptions): Controls {
   const compact = Math.min(window.innerWidth, window.innerHeight) < 600;
-  const gui = new GUI({ title: 'PS1 look (P N D C V A M)', width: compact ? 200 : 260 });
+  const gui = new GUI({ title: 'PS1 look (P N D C V A M T)', width: compact ? 200 : 260 });
   gui.domElement.style.top = 'env(safe-area-inset-top, 0px)';
   // Top left: the model inset lives in the top right corner of the picture and the panel must not cover it.
   gui.domElement.style.right = 'auto';
@@ -104,6 +106,7 @@ export function createControls(opts: ControlsOptions): Controls {
     const action = keyAction(e.key);
     if (!action) return;
     if (action.type === 'swapView') opts.onSwapView?.();
+    else if (action.type === 'togglePerf') opts.onTogglePerf?.();
     else set(togglePart(read(), action.part));
   };
   window.addEventListener('keydown', onKey);

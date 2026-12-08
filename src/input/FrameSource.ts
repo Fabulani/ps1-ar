@@ -5,7 +5,9 @@ export type Facing = 'user' | 'environment' | 'none';
  * (test pattern) so tests and demos run without camera hardware.
  */
 export interface FrameSource {
-  readonly kind: 'camera' | 'pattern';
+  readonly kind: 'camera' | 'pattern' | 'replay';
+  /** True for sources backed by a real face video (camera, replay): the face tracker reads them and the live head is built. */
+  readonly tracked: boolean;
   /** Element uploaded to a texture: a video for the camera, a canvas for procedural sources. */
   readonly element: HTMLVideoElement | HTMLCanvasElement;
   /** Current pixel size of the source; 0 until the first frame is available. May change at runtime (rotation). */

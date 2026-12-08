@@ -256,6 +256,17 @@ describe('FaceTracker stats', () => {
     expect(seen).toEqual([7, 7, 7]);
   });
 
+  it('exposes the detection count as a cheap getter (read every frame by the perf probe), equal to stats.detections', async () => {
+    const h = await make();
+    expect(h.tracker.detectionCount).toBe(0);
+    h.nextFrame();
+    h.tracker.update(h.video, 1000);
+    expect(h.tracker.detectionCount).toBe(1);
+    h.tracker.update(h.video, 1001); // no new video frame: no detection
+    expect(h.tracker.detectionCount).toBe(1);
+    expect(h.tracker.detectionCount).toBe(h.tracker.stats.detections);
+  });
+
   it('counts skips', async () => {
     const h = await make({ hz: 10 });
     h.nextFrame();

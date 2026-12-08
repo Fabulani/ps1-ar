@@ -1,4 +1,7 @@
-import type { CameraSource } from './CameraSource';
+import type { FrameSource } from './FrameSource';
+
+/** A source that is open but not playing yet (autoplay blocked): `play()` it from a tap, or `dispose()` it. */
+export type PendingSource = FrameSource & { play(): Promise<void> };
 
 export type CameraErrorReason =
   | 'denied'
@@ -31,8 +34,8 @@ export class CameraError extends Error {
    * For 'playBlocked': the already-open source. Call `play()` on it from a user gesture
    * (a tap) to start it; call `dispose()` if it is abandoned.
    */
-  readonly pending?: CameraSource;
-  constructor(info: CameraErrorInfo, options?: ErrorOptions & { pending?: CameraError['pending'] }) {
+  readonly pending?: PendingSource;
+  constructor(info: CameraErrorInfo, options?: ErrorOptions & { pending?: PendingSource }) {
     super(info.message, options);
     this.name = 'CameraError';
     this.reason = info.reason;

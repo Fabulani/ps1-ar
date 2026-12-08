@@ -128,4 +128,38 @@ describe('parseConfig: model view', () => {
     expect(c.inset).toBe(false);
     expect(c.view).toBe('camera');
   });
+
+  describe('replay source', () => {
+    it('selects the replay source with no clip override by default', () => {
+      const c = parseConfig('?source=replay');
+      expect(c.source).toBe('replay');
+      expect(c.replay).toBeNull();
+    });
+    it('is tracked like the camera, so the model inset is on by default', () => {
+      expect(parseConfig('?source=replay').inset).toBe(true);
+    });
+    it('accepts relative and same-origin clip URLs', () => {
+      const origin = 'https://app.example';
+      expect(parseConfig('?source=replay&replay=clips/a.webm', origin).replay).toBe('clips/a.webm');
+      expect(parseConfig('?source=replay&replay=/__fixture/replay.webm', origin).replay).toBe('/__fixture/replay.webm');
+      expect(parseConfig('?source=replay&replay=https://app.example/x/a.mp4', origin).replay).toBe('https://app.example/x/a.mp4');
+    });
+    it('rejects cross-origin, protocol-relative and non-http(s) URLs', () => {
+      const origin = 'https://app.example';
+      for (const bad of [
+        'https://evil.example/a.webm',
+        'http://app.example/a.webm',
+        '//evil.example/a.webm',
+        'javascript:alert(1)',
+        'data:video/webm;base64,AAAA',
+        'blob:https://app.example/1234',
+        '',
+      ]) {
+        expect(parseConfig(`?source=replay&replay=${encodeURIComponent(bad)}`, origin).replay, bad).toBeNull();
+      }
+    });
+    it('ignores ?replay= for other sources', () => {
+      expect(parseConfig('?replay=a.webm', 'https://app.example').replay).toBeNull();
+    });
+  });
 });
