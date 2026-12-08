@@ -102,3 +102,30 @@ describe('parseConfig', () => {
     expect(parseConfig('?test=bogus').test).toBeNull();
   });
 });
+
+describe('parseConfig: model view', () => {
+  it('shows the model inset with the camera in the main view by default (camera source)', () => {
+    const c = parseConfig('');
+    expect(c.inset).toBe(true);
+    expect(c.view).toBe('camera');
+  });
+  it('keeps the test-pattern pages inset-free unless asked, so their pixels stay deterministic', () => {
+    expect(parseConfig('?source=pattern').inset).toBe(false);
+    expect(parseConfig('?source=pattern&inset=1').inset).toBe(true);
+    expect(parseConfig('?inset=0').inset).toBe(false);
+    expect(parseConfig('?inset=off').inset).toBe(false);
+    expect(parseConfig('?source=pattern&inset=on').inset).toBe(true);
+  });
+  it('?view=model starts swapped and implies the inset', () => {
+    const c = parseConfig('?source=pattern&view=model');
+    expect(c.view).toBe('model');
+    expect(c.inset).toBe(true);
+    expect(parseConfig('?view=camera').view).toBe('camera');
+    expect(parseConfig('?view=bogus').view).toBe('camera');
+  });
+  it('without the inset there is nothing to swap to', () => {
+    const c = parseConfig('?view=model&inset=0');
+    expect(c.inset).toBe(false);
+    expect(c.view).toBe('camera');
+  });
+});

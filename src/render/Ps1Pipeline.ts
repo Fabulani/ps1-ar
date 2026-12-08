@@ -4,15 +4,35 @@ import { levelsFor } from '../psx/ditherQuantise';
 import type { FrameSource } from '../input/FrameSource';
 import { coverFit, type VideoFit } from './coverFit';
 import { planSourceTexture } from './sourceTexture';
+import { planView, type Rect, type ViewFit } from './ViewLayout';
 import fullscreenVert from './shaders/fullscreen.vert.glsl?raw';
 import backgroundFrag from './shaders/background.frag.glsl?raw';
 import screenFrag from './shaders/screen.frag.glsl?raw';
 
 /**
+ * One picture drawn into the low-res target: a scene seen through a camera, in the whole target or in a rect of it.
+ * Views are drawn in order, so a later one lands on top of an earlier one (the inset over the main view).
+ */
+export interface PipelineView {
+  scene: THREE.Scene;
+  camera: THREE.Camera;
+  /** 'full' = the whole target; else a rect in low-res pixels with the origin at the BOTTOM-left. */
+  rect: Rect | 'full';
+  /** How the picture is placed in a rect (default 'rect'); see ViewFit. Irrelevant for 'full'. */
+  fit?: ViewFit;
+  /** Clear colour: the view's region is cleared to it first. Omitted: colour is kept and the view draws over what is there. Depth is always cleared. */
+  clear?: THREE.Color;
+  /** Return false to skip the draw (the region is still cleared). Omitted: always draw. */
+  visible?: () => boolean;
+}
+
+/**
  * Two-pass PS1 renderer.
  *
- *  Pass 1 (low-res target, NearestFilter, no mips): the camera frame as a cover-fitted, optionally
- *          mirrored full-screen quad, then `scene3d` / `camera3d` on top (hook for later milestones).
+ *  Pass 1 (low-res target, NearestFilter, no mips): the views, in order (see PipelineView / setViews). By default one
+ *          view: the camera frame as a cover-fitted, optionally mirrored full-screen quad, then `scene3d` / `camera3d`
+ *          on top (the face mesh). Rects use setViewport + setScissor + setScissorTest, so the screen pass below
+ *          treats an inset like everything else.
  *          The target is lowResSize = ceil(drawingBuffer / factor); with pixelate off it is full size.
  *  Pass 2 (canvas): sample the target at low-res cell centres, Bayer-dither + quantise per cell.
  *
@@ -55,12 +75,16 @@ export class Ps1Pipeline {
 
   private _parts: PsxParts;
   private _factor = 1;
+  private _views: PipelineView[] | null = null;
+  private haveSource = false;
   private target: THREE.WebGLRenderTarget;
   private texture: THREE.Texture | null = null;
   private textureW = 0;
   private textureH = 0;
   private _videoFit: VideoFit = { scale: { x: 1, y: 1 }, mirror: false };
   private readonly drawing = new THREE.Vector2();
+  private readonly savedViewport = new THREE.Vector4();
+  private readonly savedScissor = new THREE.Vector4();
   private readonly bgScene = new THREE.Scene();
   private readonly screenScene = new THREE.Scene();
   private readonly quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -68,6 +92,10 @@ export class Ps1Pipeline {
   private readonly screenMaterial: THREE.RawShaderMaterial;
   private readonly triangle: THREE.BufferGeometry;
   private readonly clear = new THREE.Color().setRGB(16 / 255, 16 / 255, 24 / 255, THREE.LinearSRGBColorSpace);
+  private readonly emptyScene = new THREE.Scene();
+  /** The camera picture as two layers: [video background (clears its region first), scene3d]. Reused; see cameraViews(). */
+  private readonly cameraLayers: PipelineView[];
+  private readonly frame: PipelineView;
 
   constructor(
     readonly renderer: THREE.WebGLRenderer,
@@ -118,8 +146,44 @@ export class Ps1Pipeline {
       scene.add(mesh);
     }
 
+    this.bgScene.name = 'background';
+    this.screenScene.name = 'screen';
+    this.cameraLayers = [
+      { scene: this.bgScene, camera: this.quadCamera, rect: 'full', clear: this.clear, visible: () => this.haveSource },
+      { scene: this.scene3d, camera: this.camera3d, rect: 'full', visible: () => this.scene3d.children.length > 0 },
+    ];
+    this.frame = { scene: this.emptyScene, camera: this.quadCamera, rect: 'full', visible: () => false };
+
     this.target = this.createTarget(1, 1);
     this.layout();
+  }
+
+  /**
+   * The views drawn into the low-res target each frame, in order. null (the default) = the camera picture over the whole
+   * target, exactly as before views existed. May be called from a `beforeScene` hook to set this very frame's views.
+   */
+  setViews(views: readonly PipelineView[] | null): void {
+    this._views = views ? [...views] : null;
+  }
+
+  /**
+   * The camera picture (video background, then `scene3d` with the face mesh) as views for `setViews`, placed in `rect` or
+   * the whole target. In a rect it is a 'cover' centre crop of the full picture, so the face mesh stays aligned with the
+   * video. The returned objects are reused by the next call: configure, then pass them on.
+   */
+  cameraViews(rect: Rect | 'full'): readonly PipelineView[] {
+    for (const v of this.cameraLayers) {
+      v.rect = rect;
+      v.fit = 'cover';
+    }
+    return this.cameraLayers;
+  }
+
+  /** A view that only fills `rect` with `colour` (the inset's frame); the returned object is reused by the next call. */
+  borderView(rect: Rect, colour: THREE.Color): PipelineView {
+    this.frame.rect = rect;
+    this.frame.clear = colour;
+    return this.frame;
   }
 
   get parts(): Readonly<PsxParts> {
@@ -164,17 +228,42 @@ export class Ps1Pipeline {
     this.layout();
     this.source.update(timeMs);
 
-    const haveSource = this.updateSourceTexture();
+    this.haveSource = this.updateSourceTexture();
     for (const callback of this.beforeScene) callback(r);
 
+    const views = this._views ?? this.cameraViews('full');
+    const savedViewport = r.getViewport(this.savedViewport);
+    const savedScissor = r.getScissor(this.savedScissor);
+    const savedScissorTest = r.getScissorTest();
     r.setRenderTarget(this.target);
-    r.setClearColor(this.clear, 1);
-    r.clear();
-    if (haveSource) r.render(this.bgScene, this.quadCamera);
-    if (this.scene3d.children.length > 0) {
-      r.clearDepth();
-      r.render(this.scene3d, this.camera3d);
+    const low = { w: this.lowResSize.x, h: this.lowResSize.y };
+    for (const view of views) {
+      const plan = planView(view.rect, view.fit ?? 'rect', low);
+      const { viewport, scissor } = plan;
+      r.setViewport(viewport.x, viewport.y, viewport.w, viewport.h);
+      if (scissor) {
+        r.setScissor(scissor.x, scissor.y, scissor.w, scissor.h);
+        r.setScissorTest(true);
+      } else {
+        r.setScissorTest(false);
+      }
+      if (view.fit !== 'cover' && view.camera instanceof THREE.PerspectiveCamera && view.camera.aspect !== plan.aspect) {
+        view.camera.aspect = plan.aspect;
+        view.camera.updateProjectionMatrix();
+      }
+      if (view.clear) {
+        r.setClearColor(view.clear, 1);
+        r.clear();
+      } else {
+        r.clearDepth();
+      }
+      if (view.visible?.() ?? true) r.render(view.scene, view.camera);
     }
+    // The canvas pass below (and the next frame) start from the renderer's own viewport and scissor again.
+    r.setScissorTest(false);
+    r.setViewport(savedViewport);
+    r.setScissor(savedScissor);
+    r.setScissorTest(savedScissorTest);
 
     r.setRenderTarget(null);
     const { uniforms } = this.screenMaterial;

@@ -22,6 +22,7 @@
     "test:e2e:tracking": "playwright test -c tests/e2e/tracking.config.ts --trace off",
     "gen:face": "node scripts/gen-canonical-face.mjs",
     "gen:ps1-face": "node scripts/gen-ps1-face.mjs",
+    "gen:ps1-head": "node scripts/gen-ps1-head.mjs",
     "screens": "node scripts/take-screens.mjs"
   },
   "dependencies": {

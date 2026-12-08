@@ -2,7 +2,7 @@ import type { FaceDebug, FaceOptions } from '../debug';
 import type { FrameSource } from '../input/FrameSource';
 import type { Ps1Pipeline } from '../render/Ps1Pipeline';
 import { DEFAULT_LANDMARK_SMOOTHING, SMOOTHING_OFF } from '../tracking/oneEuro';
-import { FaceTracker } from '../tracking/FaceTracker';
+import { FaceTracker, type TrackedFace } from '../tracking/FaceTracker';
 import { DEFAULT_POSTERISE_LEVELS } from './atlasMath';
 import { DEFAULT_ATLAS_SIZE } from './FaceAtlas';
 import { DEFAULT_DEPTH_SCALE, FaceMesh } from './FaceMesh';
@@ -134,6 +134,11 @@ export class FaceRig {
       },
       set: (o) => this.set(o),
     };
+  }
+
+  /** The latest tracked face (landmarks, pose matrix, aspect), or null while there is none or it was lost. Read-only; reused between detections. */
+  get face(): TrackedFace | null {
+    return this.tracker?.face ?? null;
   }
 
   /** Tracker statistics for a perf overlay (null until the tracker exists). */

@@ -318,3 +318,45 @@ test('the face panel has detail, flat shading and posterise controls that drive 
   expect(await page.evaluate(() => window.__ps1!.face!.detail)).toBe('mid');
   expect(errors).toEqual([]);
 });
+
+test('?view=model shows the live PS1 head: 298 triangles, skin-coloured pixels, a skin colour read from the atlas', async ({ page }) => {
+  const errors = await openApp(page, 'delegate=cpu&view=model');
+  await expect.poll(() => page.evaluate(() => window.__ps1!.face!.withFace), { timeout: 90_000 }).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__ps1!.face!.error)).toBeNull();
+  // The hooks run while the model is drawn, so the head gets its first frame within a frame or two of the first face.
+  await expect.poll(() => page.evaluate(() => window.__ps1!.head?.visible), { timeout: 15_000 }).toBe(true);
+  const head = await page.evaluate(() => ({ triangles: window.__ps1!.head!.triangles, vertices: window.__ps1!.head!.vertices }));
+  expect(head.triangles).toBe(298);
+  expect(head.vertices).toBeGreaterThan(0);
+  // the skin colour is read from the atlas within a few seconds and is plausibly skin (r > g > b, not black)
+  await expect.poll(() => page.evaluate(() => window.__ps1!.head!.skin), { timeout: 10_000 }).not.toBeNull();
+  const skin = (await page.evaluate(() => window.__ps1!.head!.skin))!;
+  expect(skin).toHaveLength(3);
+  expect(skin[0]).toBeGreaterThan(skin[2]);
+
+  // The main view is the model: outside the inset (which holds the camera picture) there are skin-like pixels, not only the dark background.
+  const pixels = await page.evaluate(() => {
+    const r = window.__ps1!.readPixels();
+    return { ...r, inset: window.__ps1!.inset!.low, factor: window.__ps1!.factor };
+  });
+  const data = Buffer.from(pixels.base64, 'base64');
+  const rect = { x: pixels.inset.x * pixels.factor, y: pixels.inset.y * pixels.factor, w: pixels.inset.w * pixels.factor, h: pixels.inset.h * pixels.factor };
+  let n = 0;
+  let skinLike = 0;
+  let dark = 0;
+  for (let y = 0; y < pixels.height; y++) {
+    for (let x = 0; x < pixels.width; x++) {
+      if (x >= rect.x && x < rect.x + rect.w && y >= rect.y && y < rect.y + rect.h) continue;
+      const i = (y * pixels.width + x) * 4;
+      const r = data[i]!;
+      const g = data[i + 1]!;
+      const b = data[i + 2]!;
+      n++;
+      if (r < 60 && g < 60 && b < 70) dark++;
+      else if (r > 100 && r > g && g > b && r - b > 25) skinLike++;
+    }
+  }
+  expect(skinLike / n).toBeGreaterThan(0.03);
+  expect(dark / n).toBeGreaterThan(0.1); // still a background around the head
+  expect(errors).toEqual([]);
+});

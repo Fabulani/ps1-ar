@@ -150,6 +150,20 @@ describe('FaceTracker results', () => {
     expect(h.tracker.ageMs(1250)).toBe(250);
   });
 
+  it('reports the video aspect (width / height) of the frame that produced the face', async () => {
+    const h = await make();
+    h.video.videoWidth = 640;
+    h.video.videoHeight = 480;
+    h.nextFrame();
+    h.tracker.update(h.video, 1000);
+    expect(h.tracker.face!.aspect).toBeCloseTo(4 / 3, 9);
+    h.video.videoWidth = 480;
+    h.video.videoHeight = 640;
+    h.nextFrame();
+    h.tracker.update(h.video, 1100);
+    expect(h.tracker.face!.aspect).toBeCloseTo(0.75, 9);
+  });
+
   it('matrix is null when the model returns none', async () => {
     const h = await make();
     h.landmarker.next = result({ matrix: false });

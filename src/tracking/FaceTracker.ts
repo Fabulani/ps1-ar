@@ -66,6 +66,8 @@ export interface TrackedFace {
   readonly landmarks: Float32Array;
   /** Face-to-camera transform, 16 floats column-major (works with THREE.Matrix4.fromArray), or null if absent. */
   readonly matrix: Float32Array | null;
+  /** Aspect (width / height) of the video frame that produced the landmarks; y is normalised to the height, x to the width. */
+  aspect: number;
   /** `nowMs` of the update() that produced the current values. */
   timestampMs: number;
 }
@@ -123,7 +125,7 @@ export class FaceTracker {
 
   private readonly landmarks = new Float32Array(LANDMARK_COUNT * 3);
   private readonly matrix = new Float32Array(16);
-  private readonly current: { -readonly [K in keyof TrackedFace]: TrackedFace[K] } = { landmarks: this.landmarks, matrix: null, timestampMs: 0 };
+  private readonly current: { -readonly [K in keyof TrackedFace]: TrackedFace[K] } = { landmarks: this.landmarks, matrix: null, aspect: 1, timestampMs: 0 };
   private hasMatrix = false;
 
   private frameClock: { video: VideoLike; clock: VideoFrameClock } | null = null;
@@ -283,6 +285,7 @@ export class FaceTracker {
     const hadFace = !!lm && lm.length >= LANDMARK_COUNT;
     if (hadFace) {
       this.withFace++;
+      this.current.aspect = video.videoWidth / video.videoHeight;
       this.store(lm, res.facialTransformationMatrixes?.[0], nowMs);
     }
     this.onDetection?.({ durationMs, hadFace, timestampMs: nowMs });

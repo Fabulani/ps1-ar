@@ -10,6 +10,10 @@ describe('keyAction', () => {
     expect(keyAction('v')).toEqual({ type: 'toggle', part: 'vertexSnap' });
     expect(keyAction('a')).toEqual({ type: 'toggle', part: 'affine' });
   });
+  it('maps M to swapping the camera and model views, case-insensitively', () => {
+    expect(keyAction('m')).toEqual({ type: 'swapView' });
+    expect(keyAction('M')).toEqual({ type: 'swapView' });
+  });
   it('ignores the number keys (no presets any more) and other keys', () => {
     for (const k of ['1', '2', '3', '4', '5', 'x', 'Enter']) expect(keyAction(k), k).toBeNull();
   });

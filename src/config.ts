@@ -1,5 +1,6 @@
 import { SNAP_ROWS_MAX, SNAP_ROWS_MIN, type PsxParts } from './psx/parts';
 import { DEFAULT_PRESET, PRESETS, presetFromParam, type PresetFace, type PresetName } from './psx/presets';
+import { viewFromParam, type ViewName } from './render/ViewLayout';
 
 export type SourceKind = 'camera' | 'pattern';
 export type PatternKind = 'animated' | 'flat' | 'ramp';
@@ -20,6 +21,10 @@ export interface AppConfig {
   /** ?delegate=cpu: run face tracking on the CPU delegate only (skips the GPU attempt). */
   forceCpu: boolean;
   test: TestPage | null;
+  /** Show the 3D model view as an inset (the "model inset" panel toggle's starting value). */
+  inset: boolean;
+  /** Which picture fills the main view; the other is in the inset. Always 'camera' without the inset. */
+  view: ViewName;
 }
 
 const PATTERNS: readonly PatternKind[] = ['animated', 'flat', 'ramp'];
@@ -53,7 +58,9 @@ function positiveInt(raw: string | null): number | null {
  * URL parameters: ?source=camera|pattern, ?preset=authentic|custom (the starting look, default custom; the per-part
  * parameters below override it), ?pattern=animated|flat|ramp, ?grey=0..255,
  * the look parts ?pixelate, ?nearest, ?dither, ?colorReduce, ?vertexSnap (1/0, true/false, on/off), ?affine=0..1,
- * ?rows=N, ?snapRows=30..240 (vertex-snap grid height), ?levels=N (all override the preset's value), ?delegate=cpu, ?test=ps1mesh.
+ * ?rows=N, ?snapRows=30..240 (vertex-snap grid height), ?levels=N (all override the preset's value), ?delegate=cpu, ?test=ps1mesh,
+ * ?inset=1|0 (the model inset; on for the camera source, off for ?source=pattern and the test pages unless asked) and
+ * ?view=camera|model (what fills the main view; `model` implies the inset unless ?inset=0).
  * Everything except `source` exists mainly so e2e tests get a deterministic input and look.
  */
 export function parseConfig(search: string): AppConfig {
@@ -78,5 +85,8 @@ export function parseConfig(search: string): AppConfig {
   if (levels !== null) parts.colorLevels = levels;
   const forceCpu = (q.get('delegate') ?? '').toLowerCase() === 'cpu';
   const test = TEST_PAGES.find((t) => t === q.get('test')) ?? null;
-  return { source, pattern, grey, preset, parts, face: { ...PRESETS[preset].face }, forceCpu, test };
+  const wantedView = viewFromParam(q.get('view'));
+  const inset = flag(q.get('inset')) ?? (test === null && (source === 'camera' || wantedView === 'model'));
+  const view: ViewName = inset ? (wantedView ?? 'camera') : 'camera';
+  return { source, pattern, grey, preset, parts, face: { ...PRESETS[preset].face }, forceCpu, test, inset, view };
 }

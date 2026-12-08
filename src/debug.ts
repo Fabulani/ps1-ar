@@ -2,6 +2,7 @@ import type { SourceKind } from './config';
 import type { FaceDetail } from './face/ps1Face';
 import type { PsxParts } from './psx/parts';
 import type { PresetName } from './psx/presets';
+import type { Rect, ViewName } from './render/ViewLayout';
 
 /** Debug / test surface exposed as `window.__ps1`. */
 export interface Ps1Debug {
@@ -24,6 +25,34 @@ export interface Ps1Debug {
   readPixels(): { width: number; height: number; base64: string };
   /** Face mesh state (absent on the `?test=ps1mesh` page). */
   readonly face?: FaceDebug;
+  /** The live PS1 head in the model view (camera sources only; absent on the pattern source and the `?test=ps1mesh` page). */
+  readonly head?: HeadDebug;
+  /** What fills the main view: the camera picture or the 3D model view (the other one is in the inset). */
+  readonly view: ViewName;
+  /** Choose the main view (like a tap on the inset or key M). 'model' switches the inset on if it was off. */
+  setView(view: ViewName): void;
+  /** The inset rect, or null while the inset is off. */
+  readonly inset: InsetDebug | null;
+  /** Switch the model inset on or off (the "model inset" panel checkbox). Off puts the camera back in the main view. */
+  setInset(on: boolean): void;
+}
+
+/** `window.__ps1.inset`: where the inset is. */
+export interface InsetDebug {
+  /** Low-res target pixels, ORIGIN BOTTOM-LEFT (like readPixels and the shader). Includes the 1 px frame. */
+  readonly low: Rect;
+  /** Canvas css pixels, ORIGIN TOP-LEFT (like pointer events). */
+  readonly css: Rect;
+}
+
+/** `window.__ps1.head`: state of the live head model (see src/face/HeadRig.ts). */
+export interface HeadDebug {
+  readonly triangles: number;
+  readonly vertices: number;
+  /** The head has had a tracking result and is shown (hidden before the first one); it is only drawn while the model view is. */
+  readonly visible: boolean;
+  /** The skin colour last read from the face atlas (display bytes), or null before the first read. */
+  readonly skin: [number, number, number] | null;
 }
 
 /** `window.__ps1.face`: live state of the face mesh (see main.ts). */

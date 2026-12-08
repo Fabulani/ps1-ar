@@ -25,8 +25,8 @@ render target (whole-number pixel factor), nearest upscale, 4x4 Bayer dither and
   `?pixelate=0`, `?nearest=0`, `?dither=0`, `?colorReduce=0`, `?vertexSnap=0` (1/0, on/off, true/false), `?affine=0..1`,
   `?rows=60`, `?snapRows=30..240` and `?levels=8` (for example `?pixelate=0&nearest=0&dither=0&colorReduce=0&vertexSnap=0&affine=0` turns every part
   off); `?preset=authentic|custom` picks the starting look (the per-part parameters override it); `?delegate=cpu` runs face
-  tracking on the CPU only. `window.__ps1` exposes `{ ready, webgl2, source, lowRes, factor, parts, preset, gpu, face }` for
-  debugging.
+  tracking on the CPU only; `?inset=0|1` and `?view=camera|model` set up the model view (see "The model view").
+  `window.__ps1` exposes `{ ready, webgl2, source, lowRes, factor, parts, preset, gpu, face, view, inset }` for debugging.
 
 ## Presets
 
@@ -87,6 +87,22 @@ camera picture (the pattern source has no face, so there is no mesh there).
 - Test page: `?test=ps1mesh` draws known meshes through the PS1 material without a camera (`window.__ps1mesh`); used by
   `tests/e2e/ps1mesh.spec.ts`.
 
+## The model view
+
+A small 3D model view sits in the top right corner of the picture, a square about a third of the screen's short side with a
+light frame. The camera is the main picture and the model is in the inset, which orbits it at 20 degrees per second against a
+dark background (until the real model is in, a low-poly stand-in is shown). It is drawn into the same low-res target as the
+camera, so it gets the same pixelation, vertex snap, dither and colour levels.
+
+- **Tap the inset, or press `M`, to swap the views**: the model fills the screen and the camera goes into the inset. Tap again
+  (or `M`) to swap back. A tap is a touch or click that stays within a few pixels.
+- The panel (now top left, so it does not cover the inset) has a "model inset" checkbox, on by default. Off, there is no
+  inset and the model is not rendered at all.
+- `?view=model` starts swapped, `?inset=0` starts without the inset. The pattern source and the test pages
+  (`?source=pattern`, `?test=ps1mesh`) start without it, so their pixels stay deterministic; add `?inset=1` to see it there.
+- `window.__ps1.view` is `'camera'` or `'model'`, `setView(v)` changes it, and `inset` is the rect in low-res pixels (origin
+  bottom-left) and in css pixels (origin top-left), or `null` while the inset is off.
+
 ## Assets
 
 MediaPipe's WebAssembly runtime and the Face Landmarker model are self-hosted (no CDN at runtime) under
@@ -110,6 +126,6 @@ Look conventions follow the author's psx-filter Godot add-on.
 
 ```sh
 npm test            # unit tests (Vitest)
-npm run test:e2e    # end-to-end tests (Playwright: smoke, camera, shader pixel tests, PS1 mesh material, face mesh; builds and serves the app)
+npm run test:e2e    # end-to-end tests (Playwright: smoke, camera, shader pixel tests, PS1 mesh material, face mesh, model view; builds and serves the app)
 npm run test:e2e:tracking   # only the face-tracking e2e, on its own port and build directory (fake camera plays tests/fixtures/face.y4m)
 ```
