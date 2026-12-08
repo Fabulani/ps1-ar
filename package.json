@@ -7,13 +7,20 @@
   "author": "",
   "license": "MIT",
   "scripts": {
+    "assets": "node scripts/fetch-mediapipe-assets.mjs",
+    "predev": "npm run assets",
     "dev": "vite",
+    "prebuild": "npm run assets",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test --trace off"
+    "pretest:e2e": "npm run assets",
+    "test:e2e": "playwright test --trace off",
+    "pretest:e2e:tracking": "npm run assets",
+    "test:e2e:tracking": "playwright test -c tests/e2e/tracking.config.ts --trace off",
+    "gen:face": "node scripts/gen-canonical-face.mjs"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.3.0",

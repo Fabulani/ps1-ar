@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>ps1-ar tracking debug</title>
+    <style>
+      html, body { margin: 0; background: #101018; color: #cde; font: 12px/1.4 ui-monospace, monospace; }
+      #stage { position: relative; width: min(100vw, 480px); }
+      #stage video, #stage canvas { display: block; width: 100%; height: auto; }
+      #stage canvas { position: absolute; inset: 0; }
+      pre { margin: 8px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <!-- Tracking debug page. Query: ?delegate=cpu (force CPU), ?hz=30, ?smooth=0 (disable smoothing). -->
+    <div id="stage"><video id="cam" playsinline muted autoplay></video><canvas id="overlay"></canvas></div>
+    <pre id="out">starting...</pre>
+    <script type="module" src="/src/debug/trackingPage.ts"></script>
+  </body>
+</html>
