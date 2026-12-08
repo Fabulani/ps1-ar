@@ -1,6 +1,7 @@
 import type { SourceKind } from './config';
 import type { FaceDetail } from './face/ps1Face';
 import type { PsxParts } from './psx/parts';
+import type { PresetName } from './psx/presets';
 
 /** Debug / test surface exposed as `window.__ps1`. */
 export interface Ps1Debug {
@@ -14,6 +15,10 @@ export interface Ps1Debug {
   readonly parts: PsxParts;
   /** three.js' live GPU resource counts (renderer.info.memory): a topology switch must not grow them. */
   readonly gpu: { geometries: number; textures: number };
+  /** The look preset last picked (dropdown, ?preset= or setPreset); changing single controls afterwards does not alter it. */
+  readonly preset: PresetName;
+  /** Apply a preset: every part and face option it covers (like picking it in the panel). */
+  setPreset(name: PresetName): void;
   setParts(p: Partial<PsxParts>): void;
   /** Render a frame and read the canvas back synchronously. RGBA, bottom-left origin, base64. */
   readPixels(): { width: number; height: number; base64: string };

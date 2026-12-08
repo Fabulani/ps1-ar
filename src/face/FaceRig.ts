@@ -26,6 +26,8 @@ export const DEFAULT_FACE_OPTIONS: Readonly<FaceOptions> = {
 export interface FaceRigConfig {
   /** Skip the GPU delegate (?delegate=cpu). */
   forceCpu: boolean;
+  /** Starting face options on top of the defaults (a look preset's face part). */
+  options?: Partial<FaceOptions>;
 }
 
 /**
@@ -47,6 +49,7 @@ export class FaceRig {
     source: FrameSource,
     private readonly config: FaceRigConfig,
   ) {
+    Object.assign(this.options, config.options);
     this.mesh = new FaceMesh(pipeline, this.options.atlasSize, this.options.detail);
     this.applyMeshOptions();
     this.video = source.kind === 'camera' && source.element instanceof HTMLVideoElement ? source.element : null;

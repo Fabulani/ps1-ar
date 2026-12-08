@@ -48,18 +48,22 @@ interface Pair {
   height: number;
   on: Buffer;
   off: Buffer;
+  /** Mesh bounds (NDC) of the frame the `on` image was rendered from, read in the same task as the pixels. */
+  bounds: [number, number, number, number] | null;
 }
 
 /** Two readbacks of the SAME video frame (one synchronous task), the second with the mesh hidden. */
 async function grabOnOff(page: Page): Promise<Pair> {
   const r = await page.evaluate(() => {
     const on = window.__ps1!.readPixels();
+    // read in the same task as the readbacks: a tracking result arriving between separate evaluates moves the mesh
+    const bounds = window.__ps1!.face!.bounds;
     window.__ps1!.face!.set({ showMesh: false });
     const off = window.__ps1!.readPixels();
     window.__ps1!.face!.set({ showMesh: true });
-    return { width: on.width, height: on.height, on: on.base64, off: off.base64 };
+    return { width: on.width, height: on.height, on: on.base64, off: off.base64, bounds };
   });
-  return { width: r.width, height: r.height, on: Buffer.from(r.on, 'base64'), off: Buffer.from(r.off, 'base64') };
+  return { width: r.width, height: r.height, on: Buffer.from(r.on, 'base64'), off: Buffer.from(r.off, 'base64'), bounds: r.bounds };
 }
 
 /** Mean absolute RGB difference (0..255) and the share of pixels differing by more than `threshold`, over a pixel rect. */
@@ -116,7 +120,7 @@ test('tracks the fixture face and draws the PS1 mesh (CPU delegate)', async ({ p
   expect(face.detections).toBeGreaterThanOrEqual(1);
   expect(face.withFace).toBeGreaterThanOrEqual(1);
   expect(face.bakes).toBeGreaterThanOrEqual(1);
-  expect(face.atlasSize).toBe(128);
+  expect(face.atlasSize).toBe(256);
   expect(face.bounds).not.toBeNull();
   const [minX, minY, maxX, maxY] = face.bounds!;
   // a face of sensible size, roughly centred in the frame
@@ -126,8 +130,12 @@ test('tracks the fixture face and draws the PS1 mesh (CPU delegate)', async ({ p
   expect((minX + maxX) / 2).toBeLessThan(0.5);
 
   // The face region of the canvas differs with the mesh on and off; everything else is identical.
+  // Bounds come from the very frame that was read back (pair.bounds), not from the earlier snapshot: the face moves
+  // with every tracking result, so a rect computed from older bounds can leave the mesh poking out above it.
+  await expect.poll(() => page.evaluate(() => window.__ps1!.face!.withFace > 0 && window.__ps1!.face!.bakes >= 1)).toBe(true);
   const pair = await grabOnOff(page);
-  const rect = toRect(face.bounds!, pair.width, pair.height, 6);
+  expect(pair.bounds).not.toBeNull();
+  const rect = toRect(pair.bounds!, pair.width, pair.height, 6);
   const inside = compare(pair, rect);
   expect(inside.count).toBeGreaterThan(10_000);
   expect(inside.mean, 'mean difference inside the face').toBeGreaterThan(4);
@@ -231,10 +239,10 @@ test('posterise quantises every baked texel to N levels per channel (16 by defau
     return seen.size;
   };
 
-  // default: ON, 16 levels, atlas 128
-  expect(await page.evaluate(() => ({ ...window.__ps1!.face!.readAtlas(), base64: '' }))).toEqual({ size: 128, levels: 16, base64: '' });
+  // default: ON, 16 levels, atlas 256
+  expect(await page.evaluate(() => ({ ...window.__ps1!.face!.readAtlas(), base64: '' }))).toEqual({ size: 256, levels: 16, base64: '' });
   let a = await readAtlas();
-  expect(a.data.length).toBe(128 * 128 * 4);
+  expect(a.data.length).toBe(256 * 256 * 4);
   expect(offGrid(a.data, 16), 'texel channels off the 16-level grid').toBe(0);
   expect(distinct(a.data)).toBeGreaterThan(8); // a real picture, not one flat colour
   expect(distinct(a.data)).toBeLessThanOrEqual(16);
@@ -300,7 +308,7 @@ test('the face panel has detail, flat shading and posterise controls that drive 
   await expect(row('flat shading').locator('input[type=checkbox]')).toBeChecked();
   await expect(row('posterise atlas').locator('input[type=checkbox]')).toBeChecked();
   await expect(row('posterise levels')).toHaveCount(1);
-  await expect(row('atlas size').locator('select')).toHaveValue('128');
+  await expect(row('atlas size').locator('select')).toHaveValue('256');
   await row('detail').locator('select').selectOption('mid');
   await page.waitForFunction(() => window.__ps1!.face!.detail === 'mid');
   expect(await page.evaluate(() => window.__ps1!.face!.triangles)).toBe(280);

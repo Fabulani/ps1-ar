@@ -8,8 +8,8 @@
 export const SNAP_MIN_W = 1e-4;
 
 /**
- * Snap one NDC coordinate to the low-res pixel grid: round(ndc * size * 0.5) / (size * 0.5). NDC spans 2 units, so
- * `size` pixels give size/2 grid steps per unit. Ties round up (floor(x + 0.5)), like Math.round and like the shader,
+ * Snap one NDC coordinate to a pixel grid (the snap grid, which need not be the render size): round(ndc * size * 0.5) / (size * 0.5). NDC spans 2 units, so
+ * `size` cells give size/2 grid steps per unit. Ties round up (floor(x + 0.5)), like Math.round and like the shader,
  * which avoids GLSL round()'s implementation-defined halves.
  */
 export function snapNdc(ndc: number, size: number): number {
@@ -17,7 +17,7 @@ export function snapNdc(ndc: number, size: number): number {
   return Math.floor(ndc * grid + 0.5) / grid;
 }
 
-/** Snap a clip-space position's xy (as the vertex shader does); returns the new clip x, y (w unchanged). */
+/** Snap a clip-space position's xy to a grid of `size` cells (as the vertex shader does); returns the new clip x, y (w unchanged). */
 export function snapClipXY(
   clip: { x: number; y: number; w: number },
   size: { x: number; y: number },
@@ -84,21 +84,18 @@ export function gouraudShade(
 }
 
 /**
- * Light of the face mesh: one directional light from the camera's upper left, close to the view direction (about 17
- * degrees off axis: a small bias, so shape still reads), the brightness floor of surfaces turned away, and the plateau
- * of fully lit surfaces (anything with at least half a frontal surface's Lambert term, about 60 degrees off the light, is untouched, so the face
- * keeps the brightness of the picture and only steeply tilted parts, the rim, nose sides and jaw, darken). Mirrored by
- * the defaults of the uniforms in Ps1Material.
+ * Light of the face mesh: a headlight, straight down the view axis (toLight = (0, 0, 1) in view space), so a facet is
+ * lit by how much it faces the camera and not by where it points: the baked photo already holds the real shadows (under
+ * the nose, beside the nostrils), and a light from above would darken those facets a second time. The brightness floor
+ * of 0.9 only dims grazing surfaces a little, and the plateau of fully lit surfaces (anything with at least half a
+ * frontal surface's Lambert term, up to 60 degrees off the view axis, is untouched) leaves everything else at the
+ * picture's own brightness. Mirrored by the defaults of the uniforms in Ps1Material.
  */
 export const DEFAULT_LIGHT: {
   readonly toLight: readonly [number, number, number];
   readonly ambient: number;
   readonly fullLit: number;
-} = (() => {
-  const v = [-0.15, 0.25, 0.957] as const;
-  const len = Math.hypot(v[0], v[1], v[2]);
-  return { toLight: [v[0] / len, v[1] / len, v[2] / len] as const, ambient: 0.8, fullLit: 0.5 };
-})();
+} = { toLight: [0, 0, 1], ambient: 0.9, fullLit: 0.5 };
 
 export type Vec3 = readonly [number, number, number];
 

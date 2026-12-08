@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseConfig } from './config';
 import { DEFAULT_PARTS } from './psx/parts';
+import { PRESETS } from './psx/presets';
 
 describe('parseConfig', () => {
   it('defaults to the camera and the single (Retro+) look', () => {
@@ -23,9 +24,34 @@ describe('parseConfig', () => {
     expect(parseConfig('?grey=999').grey).toBe(255);
     expect(parseConfig('?grey=abc').grey).toBe(128);
   });
-  it('ignores the removed ?preset= parameter', () => {
+  it('ignores unknown ?preset= values (the old OFF / retro presets are gone)', () => {
     expect(parseConfig('?preset=OFF').parts).toEqual(DEFAULT_PARTS);
     expect(parseConfig('?preset=retro').parts).toEqual(DEFAULT_PARTS);
+    expect(parseConfig('?preset=OFF').preset).toBe('custom-ps1');
+  });
+  it('starts from the custom-ps1 preset, and ?preset=authentic|custom picks one', () => {
+    const d = parseConfig('');
+    expect(d.preset).toBe('custom-ps1');
+    expect(d.parts).toEqual(PRESETS['custom-ps1'].parts);
+    expect(d.face).toEqual(PRESETS['custom-ps1'].face);
+    const a = parseConfig('?preset=authentic');
+    expect(a.preset).toBe('authentic-ps1');
+    expect(a.parts).toEqual(PRESETS['authentic-ps1'].parts);
+    expect(a.parts.snapRows).toBe(240);
+    expect(a.face).toEqual(PRESETS['authentic-ps1'].face);
+    expect(a.face.atlasSize).toBe(128);
+    const c = parseConfig('?preset=custom');
+    expect(c.preset).toBe('custom-ps1');
+    expect(c.parts.snapRows).toBe(120);
+    expect(c.face.atlasSize).toBe(256);
+  });
+  it('lets per-part parameters override the preset', () => {
+    const a = parseConfig('?preset=authentic&snapRows=60&affine=0&vertexSnap=0&rows=120&levels=8&dither=off');
+    expect(a.preset).toBe('authentic-ps1');
+    expect(a.parts).toEqual({ ...PRESETS['authentic-ps1'].parts, snapRows: 60, affine: 0, vertexSnap: false, rows: 120, colorLevels: 8, dither: false });
+    expect(a.face).toEqual(PRESETS['authentic-ps1'].face);
+    expect(parseConfig('?snapRows=60&preset=authentic').parts.snapRows).toBe(60); // parameter order does not matter
+    expect(parseConfig('?preset=authentic&snapRows=abc').parts.snapRows).toBe(240); // an unusable value leaves the preset's
   });
   it('allows rows and levels overrides', () => {
     const c = parseConfig('?rows=60&levels=8');
@@ -53,6 +79,16 @@ describe('parseConfig', () => {
     expect(parseConfig('?affine=7').parts.affine).toBe(1);
     expect(parseConfig('?affine=-1').parts.affine).toBe(0);
     expect(parseConfig('?affine=abc').parts.affine).toBe(DEFAULT_PARTS.affine);
+  });
+  it('accepts snapRows, the vertex-snap grid height, clamped to 30..240', () => {
+    expect(parseConfig('').parts.snapRows).toBe(120);
+    expect(parseConfig('?snapRows=60').parts.snapRows).toBe(60);
+    expect(parseConfig('?snapRows=240').parts.snapRows).toBe(240);
+    expect(parseConfig('?snapRows=5').parts.snapRows).toBe(30);
+    expect(parseConfig('?snapRows=9999').parts.snapRows).toBe(240);
+    expect(parseConfig('?snapRows=abc').parts.snapRows).toBe(DEFAULT_PARTS.snapRows);
+    expect(parseConfig('?snapRows=').parts.snapRows).toBe(DEFAULT_PARTS.snapRows);
+    expect(parseConfig('?snapRows=60&rows=60').parts).toEqual({ ...DEFAULT_PARTS, snapRows: 60, rows: 60 });
   });
   it('selects the tracking delegate (?delegate=cpu forces the CPU path)', () => {
     expect(parseConfig('').forceCpu).toBe(false);

@@ -5,7 +5,7 @@ import bakeVert from '../render/shaders/atlasBake.vert.glsl?raw';
 import bakeFrag from '../render/shaders/atlasBake.frag.glsl?raw';
 
 export const ATLAS_SIZES = [64, 128, 256] as const;
-export const DEFAULT_ATLAS_SIZE = 128;
+export const DEFAULT_ATLAS_SIZE = 256;
 /** Colour (bytes) of atlas texels no triangle covers: a neutral skin tone, posterised like everything else. */
 const CLEAR_BYTES = [128, 115, 107] as const;
 

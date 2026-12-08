@@ -45,14 +45,14 @@ test('controls: keyboard shortcuts toggle each look part, and the number keys do
   for (const k of ['1', '2', '3', '4']) await page.keyboard.press(k); // the old preset keys
   expect(await parts()).toEqual(before);
   await expect(page.locator('.lil-gui.lil-root')).toBeVisible(); // the root panel (it also holds the nested "face" folder)
-  await expect(page.locator('.lil-gui.lil-root .lil-controller', { hasText: /preset/i })).toHaveCount(0);
+  await expect(page.locator('.lil-gui.lil-root .lil-controller', { hasText: /^preset/i })).toHaveCount(1); // the preset dropdown only: no key picks a preset
 });
 
-test('the default look is Retro+ and the removed ?preset= parameter is ignored', async ({ page }) => {
+test('the default look is custom-ps1 and an unknown ?preset= value (the old OFF) is ignored', async ({ page }) => {
   await page.goto('./?source=pattern&preset=OFF');
   await waitReady(page);
   expect(await page.evaluate(() => window.__ps1!.parts)).toEqual({
-    pixelate: true, rows: 240, nearest: true, dither: true, colorReduce: true, colorLevels: 32, vertexSnap: true, affine: 1,
+    pixelate: true, rows: 240, nearest: true, dither: true, colorReduce: true, colorLevels: 32, vertexSnap: true, snapRows: 120, affine: 1,
   });
 });
 

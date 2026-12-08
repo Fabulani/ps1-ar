@@ -31,7 +31,11 @@ export async function openMeshPage(page: Page, parts: Record<string, unknown> = 
   await page.goto('./?test=ps1mesh&source=pattern&pattern=flat&grey=128&rows=60');
   await waitReady(page);
   // No dither / quantising, nearest upscale: the output is the low-res target byte for byte.
-  await page.evaluate((p) => window.__ps1!.setParts({ nearest: true, dither: false, colorReduce: false, colorLevels: 256, ...p }), parts);
+  // snapRows defaults to the render height here (the snap grid = the low-res pixel grid); tests of a separate snap grid override it.
+  await page.evaluate(
+    (p) => window.__ps1!.setParts({ nearest: true, dither: false, colorReduce: false, colorLevels: 256, snapRows: 60, ...p }),
+    parts,
+  );
   const dbg = await page.evaluate(() => ({ f: window.__ps1!.factor, l: window.__ps1!.lowRes }));
   if (dbg.f !== FACTOR || dbg.l[0] !== LOW_W || dbg.l[1] !== LOW_H) throw new Error(`unexpected low-res setup ${JSON.stringify(dbg)}`);
 }
@@ -90,19 +94,27 @@ export interface Hit {
   ambiguous: boolean;
 }
 
-/** Which triangle covers the centre of cell (i, j), as drawn after the optional vertex snap. */
+/** The vertex-snap grid in cells: `true` snaps to the low-res pixel grid; or give a grid size of its own. */
+export type SnapGrid = boolean | { readonly w: number; readonly h: number };
+
+/** Snap grid of `snapRows` rows at the low-res aspect (what Ps1Material derives from the snapRows part). */
+export const snapGridOf = (snapRows: number): { w: number; h: number } => ({ w: Math.ceil((LOW_W * snapRows) / LOW_H), h: snapRows });
+
+/** Which triangle covers the centre of cell (i, j), as drawn after the optional vertex snap (on the given grid). */
 export function locate(
   verts: readonly Vert[],
   triangles: readonly (readonly [number, number, number])[],
   i: number,
   j: number,
-  snap: boolean,
+  snap: SnapGrid,
   margin = 0.06,
 ): Hit {
   const c: Px = [i + 0.5, j + 0.5];
   const screen = (v: Vert): Px => {
     const [nx, ny] = toNdc(v.px);
-    return snap ? [((snapNdc(nx, LOW_W) + 1) / 2) * LOW_W, ((snapNdc(ny, LOW_H) + 1) / 2) * LOW_H] : v.px;
+    if (!snap) return v.px;
+    const grid = snap === true ? { w: LOW_W, h: LOW_H } : snap;
+    return [((snapNdc(nx, grid.w) + 1) / 2) * LOW_W, ((snapNdc(ny, grid.h) + 1) / 2) * LOW_H];
   };
   let hit: Hit = { tri: -1, bary: [0, 0, 0], ambiguous: false };
   triangles.forEach((t, k) => {

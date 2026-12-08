@@ -61,6 +61,22 @@ describe('snapClipXY', () => {
     expect(out.x / w).toBeCloseTo(13 / 40, 12);
     expect(out.y / w).toBeCloseTo(-6 / 30, 12); // -0.2 * 30 = -6 exactly a grid line
   });
+  it('snaps to a grid of its own size, distinct from the render size', () => {
+    // render target 80 x 60, snap grid 40 x 30 (every second low-res pixel): grid = 20 / 15 steps per NDC unit
+    const w = 2;
+    const snapGrid = { x: 40, y: 30 };
+    const ndc = { x: 0.3126, y: -0.2 };
+    const out = snapClipXY({ x: ndc.x * w, y: ndc.y * w, w }, snapGrid);
+    expect(out.x / w).toBeCloseTo(6 / 20, 12); // 0.3126 * 20 = 6.252 -> 6 (the 80-wide grid would give 13 / 40)
+    expect(out.y / w).toBeCloseTo(-3 / 15, 12); // -0.2 * 15 = -3 exactly on a grid line
+    const finer = snapClipXY({ x: ndc.x * w, y: ndc.y * w, w }, size);
+    expect(finer.x / w).not.toBeCloseTo(out.x / w, 6);
+    // every snapped coordinate is a multiple of the coarse step (1 / 20 in x), twice the render pixel (1 / 40)
+    for (const v of [-0.91, -0.33, 0.01, 0.49, 0.77]) {
+      const s = snapClipXY({ x: v * w, y: 0, w }, snapGrid).x / w;
+      expect(Math.abs(s * 20 - Math.round(s * 20))).toBeLessThan(1e-9);
+    }
+  });
   it('leaves vertices at or behind w = 1e-4 untouched (no divide blow-up)', () => {
     expect(SNAP_MIN_W).toBe(1e-4);
     for (const w of [1e-4, 5e-5, 0, -1]) {
@@ -178,33 +194,49 @@ describe('gouraudShade (normalised: facing the camera = 1, turned away = darker)
   });
 });
 
-describe('DEFAULT_LIGHT', () => {
-  it('is a unit direction from the camera\'s upper left, close to the view direction', () => {
-    const [x, y, z] = DEFAULT_LIGHT.toLight;
-    expect(Math.hypot(x, y, z)).toBeCloseTo(1, 12);
-    expect(x).toBeLessThan(0); // left
-    expect(y).toBeGreaterThan(0); // up
-    expect(z).toBeGreaterThan(0.93); // within about 20 degrees of the view axis: a small bias, not a side light
+describe('DEFAULT_LIGHT (headlight: the baked photo already holds the real shadows)', () => {
+  const { toLight, ambient, fullLit } = DEFAULT_LIGHT;
+  const tiltDown = (deg: number): [number, number, number] => {
+    const r = (deg * Math.PI) / 180;
+    return [0, -Math.sin(r), Math.cos(r)];
+  };
+
+  it('is the view direction itself, (0, 0, 1) in view space, so nothing is lit from above or a side', () => {
+    expect(toLight).toEqual([0, 0, 1]);
+  });
+  it('has a brightness floor of 0.9 and the 0.5 plateau', () => {
+    expect(ambient).toBe(0.9);
+    expect(fullLit).toBe(0.5);
   });
   it('keeps a face looking straight at the camera at exactly its own brightness', () => {
-    expect(gouraudShade([0, 0, 1], DEFAULT_LIGHT.toLight, DEFAULT_LIGHT.ambient, DEFAULT_LIGHT.fullLit)).toBe(1);
+    expect(gouraudShade([0, 0, 1], toLight, ambient, fullLit)).toBe(1);
+    expect(gouraudShade([0, 0, 5], toLight, ambient, fullLit)).toBe(1);
   });
-  it('darkens a surface turned 60 degrees away, but never below the floor (never near black)', () => {
-    const r = Math.PI / 3;
-    const [lx, ly] = DEFAULT_LIGHT.toLight;
-    const len = Math.hypot(lx, ly);
-    const { toLight, ambient, fullLit } = DEFAULT_LIGHT;
-    const away = gouraudShade([(-lx / len) * Math.sin(r), (-ly / len) * Math.sin(r), Math.cos(r)], toLight, ambient, fullLit);
-    const towards = gouraudShade([(lx / len) * Math.sin(r), (ly / len) * Math.sin(r), Math.cos(r)], toLight, ambient, fullLit);
-    expect(away).toBeLessThan(towards); // the directional bias: shape reads
-    expect(away).toBeLessThan(0.9);
-    expect(away).toBeGreaterThanOrEqual(ambient);
-    expect(towards).toBeLessThanOrEqual(1);
-    expect(ambient).toBeGreaterThanOrEqual(0.5);
+  it('leaves a facet tilted 30 degrees down (under the nose) at no less than 0.92 of its atlas colour', () => {
+    expect(gouraudShade(tiltDown(30), toLight, ambient, fullLit)).toBeGreaterThanOrEqual(0.92);
+  });
+  it('leaves steep downward facets (nostril sides, 70 degrees) at no less than 0.92 too, whichever way they face', () => {
+    for (const [x, y] of [[0, -1], [0, 1], [-1, 0], [1, 0], [-0.7, -0.7], [0.6, 0.8]] as const) {
+      const r = (70 * Math.PI) / 180;
+      const n: [number, number, number] = [Math.sin(r) * x, Math.sin(r) * y, Math.cos(r)];
+      expect(gouraudShade(n, toLight, ambient, fullLit), `towards ${x},${y}`).toBeGreaterThanOrEqual(0.92);
+    }
+  });
+  it('is symmetric: a tilt darkens the same whichever way the surface turns', () => {
+    const a = gouraudShade(tiltDown(80), toLight, ambient, fullLit);
+    const r = (80 * Math.PI) / 180;
+    expect(gouraudShade([-Math.sin(r), 0, Math.cos(r)], toLight, ambient, fullLit)).toBeCloseTo(a, 12);
+    expect(gouraudShade([0, Math.sin(r), Math.cos(r)], toLight, ambient, fullLit)).toBeCloseTo(a, 12);
+  });
+  it('still darkens only grazing facets, and never below the floor', () => {
+    const grazing = gouraudShade(tiltDown(80), toLight, ambient, fullLit);
+    expect(grazing).toBeLessThan(0.95);
+    expect(grazing).toBeGreaterThan(ambient);
+    expect(gouraudShade([0, 1, 0], toLight, ambient, fullLit)).toBeCloseTo(ambient, 12); // edge on: the floor
+    expect(gouraudShade([0, 0, -1], toLight, ambient, fullLit)).toBeCloseTo(ambient, 12);
     expect(ambient).toBeLessThan(1);
     expect(fullLit).toBeGreaterThan(0.3);
     expect(fullLit).toBeLessThanOrEqual(1);
-    expect(gouraudShade([-lx, -ly, 0], toLight, ambient, fullLit)).toBeGreaterThanOrEqual(ambient);
   });
   it('has no separate diffuse term any more', () => {
     expect('diffuse' in DEFAULT_LIGHT).toBe(false);
@@ -222,10 +254,10 @@ describe('flat shading (one normal per triangle)', () => {
     expect(tilted[0]).toBeGreaterThan(0);
     expect(tilted[2]).toBeGreaterThan(0);
   });
-  it('flatShade equals gouraudShade of the face normal: 1 facing the camera, darker tilted away from the light', () => {
+  it('flatShade equals gouraudShade of the face normal: 1 facing the camera, darker when nearly edge on', () => {
     const light = DEFAULT_LIGHT;
     expect(flatShade([0, 0, -2], [1, 0, -2], [0, 1, -2], light.toLight, light.ambient, light.fullLit)).toBe(1);
-    const away: [number, number, number][] = [[0, 0, -2], [1, 0, -2 - 1.7], [0, 1, -2]]; // right edge further away: faces right (about 60 degrees), away from the upper-left light
+    const away: [number, number, number][] = [[0, 0, -2], [1, 0, -2 - 5.5], [0, 1, -2]]; // right edge much further away: faces right at about 80 degrees, nearly edge on
     const n = faceNormal(...(away as [typeof away[0], typeof away[0], typeof away[0]]));
     expect(flatShade(away[0]!, away[1]!, away[2]!, light.toLight, light.ambient, light.fullLit)).toBeCloseTo(
       gouraudShade(n, light.toLight, light.ambient, light.fullLit),

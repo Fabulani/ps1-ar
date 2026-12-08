@@ -6,7 +6,7 @@ import { Ps1Pipeline } from './Ps1Pipeline';
 
 const ALL_OFF: PsxParts = {
   pixelate: false, rows: 240, nearest: false, dither: false,
-  colorReduce: false, colorLevels: 256, vertexSnap: false, affine: 0,
+  colorReduce: false, colorLevels: 256, vertexSnap: false, snapRows: 120, affine: 0,
 };
 
 const fakeRenderer = {

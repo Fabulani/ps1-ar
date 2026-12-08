@@ -10,6 +10,7 @@ import type { VideoFit } from './render/coverFit';
 import { Ps1Pipeline } from './render/Ps1Pipeline';
 import { FaceRig } from './face/FaceRig';
 import type { PsxParts } from './psx/parts';
+import { PRESETS, type PresetName } from './psx/presets';
 import { createControls } from './ui/Controls';
 import { addFaceControls } from './ui/faceControls';
 import { hideStatus, showStatus } from './ui/status';
@@ -120,11 +121,13 @@ function run(source: FrameSource): void {
 
   const controls = createControls({
     parts: config.parts,
+    preset: config.preset,
     onChange: (parts) => pipeline.setParts(parts),
+    onPreset: (name) => faceRig?.set(PRESETS[name].face), // the face folder follows: its controls listen to the rig's options
   });
 
   // Face tracking + the PS1 face mesh. The `?test=ps1mesh` page has no face; the pattern source is never tracked.
-  const rig = config.test === null ? new FaceRig(pipeline, source, { forceCpu: config.forceCpu }) : null;
+  const rig = config.test === null ? new FaceRig(pipeline, source, { forceCpu: config.forceCpu, options: config.face }) : null;
   faceRig = rig;
   if (rig) addFaceControls(controls.gui, rig.options, (o) => rig.set(o));
 
@@ -161,6 +164,12 @@ function run(source: FrameSource): void {
     /** Current cover-fit / mirror of the background pass (see videoToNdc). */
     get videoFit() {
       return { scale: { ...pipeline.videoFit.scale }, mirror: pipeline.videoFit.mirror };
+    },
+    get preset() {
+      return controls.preset;
+    },
+    setPreset(name: PresetName) {
+      controls.setPreset(name);
     },
     setParts(p: Partial<PsxParts>) {
       controls.set({ ...pipeline.parts, ...p });

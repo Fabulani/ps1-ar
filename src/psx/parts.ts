@@ -17,20 +17,28 @@ export interface PsxParts {
   colorReduce: boolean;
   /** Levels per channel when colorReduce is on (32 = 15-bit colour). */
   colorLevels: number;
-  /** Snap vertices to the low-res pixel grid. */
+  /** Snap vertices to the snap grid (see `snapRows`). */
   vertexSnap: boolean;
+  /**
+   * Vertical resolution of the snap grid, in rows (SNAP_ROWS_MIN..SNAP_ROWS_MAX). The columns follow the aspect of the
+   * low-res target. Independent of `rows`: a grid coarser than the render pixels makes the snap visible as wobble.
+   */
+  snapRows: number;
   /** Affine texture mapping amount, 0 (perspective-correct) .. 1 (fully affine). */
   affine: number;
 }
 
 /**
  * The one look of the app ("Retro+": 240 rows, nearest upscale, dither, 32 colour levels = 15-bit colour, vertex snap
- * and fully affine texture mapping). The parts stay individually switchable so each artefact can be shown on and off.
+ * on a 120-row grid and fully affine texture mapping). The parts stay individually switchable so each artefact can be shown on and off.
  */
 export const DEFAULT_PARTS: Readonly<PsxParts> = {
   pixelate: true, rows: 240, nearest: true, dither: true,
-  colorReduce: true, colorLevels: 32, vertexSnap: true, affine: 1,
+  colorReduce: true, colorLevels: 32, vertexSnap: true, snapRows: 120, affine: 1,
 };
+
+export const SNAP_ROWS_MIN = 30;
+export const SNAP_ROWS_MAX = 240;
 
 export const MIN_FACTOR = 1;
 export const MAX_FACTOR = 10;
@@ -47,6 +55,18 @@ export function lowResSize(screenW: number, screenH: number, factor: number): { 
   return {
     width: Math.max(1, Math.ceil(screenW / factor)),
     height: Math.max(1, Math.ceil(screenH / factor)),
+  };
+}
+
+/**
+ * Size of the vertex-snap grid: `snapRows` rows, and ceil(lowW * snapRows / lowH) columns (the aspect of the low-res
+ * target). With snapRows equal to the low-res height this is the low-res size itself.
+ */
+export function snapGridSize(lowW: number, lowH: number, snapRows: number): { width: number; height: number } {
+  const width = Math.ceil((lowW * snapRows) / lowH);
+  return {
+    width: Number.isFinite(width) ? Math.max(1, width) : 1,
+    height: Math.max(1, snapRows),
   };
 }
 

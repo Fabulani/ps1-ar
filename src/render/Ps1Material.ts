@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import type { PsxParts } from '../psx/parts';
+import { snapGridSize, type PsxParts } from '../psx/parts';
 import { DEFAULT_LIGHT } from './ps1Math';
 import ps1Vert from './shaders/ps1.vert.glsl?raw';
 import ps1Frag from './shaders/ps1.frag.glsl?raw';
 
 /**
- * The PS1 surface material: vertex snap to the low-res pixel grid, affine texture mapping, nearest atlas sampling
+ * The PS1 surface material: vertex snap to a (coarser) snap grid, affine texture mapping, nearest atlas sampling
  * and optional Gouraud lighting. A RawShaderMaterial, so it bypasses three's colour-space chunks and writes the
  * atlas' display-space colour straight into the low-res target (see the colour-space comment in Ps1Pipeline.ts).
  * Reference maths: src/render/ps1Math.ts.
@@ -19,7 +19,7 @@ export class Ps1Material extends THREE.RawShaderMaterial {
       uniforms: {
         tAtlas: { value: null },
         uAtlasSize: { value: 1 },
-        uLowSize: { value: new THREE.Vector2(1, 1) },
+        uSnapSize: { value: new THREE.Vector2(1, 1) },
         uSnap: { value: 0 },
         uAffine: { value: 0 },
         uLighting: { value: 1 },
@@ -40,9 +40,13 @@ export class Ps1Material extends THREE.RawShaderMaterial {
     this.uniforms.uAtlasSize!.value = size;
   }
 
-  /** Follow the pipeline's look: snap and affine from the parts, the low-res target size for the snap grid. */
-  sync(parts: Pick<PsxParts, 'vertexSnap' | 'affine'>, lowResSize: THREE.Vector2): void {
-    this.uniforms.uLowSize!.value.copy(lowResSize);
+  /**
+   * Follow the pipeline's look: snap and affine from the parts. The snap grid has `snapRows` rows and the aspect of the
+   * low-res target (see snapGridSize), independent of the render size.
+   */
+  sync(parts: Pick<PsxParts, 'vertexSnap' | 'snapRows' | 'affine'>, lowResSize: THREE.Vector2): void {
+    const grid = snapGridSize(lowResSize.x, lowResSize.y, parts.snapRows);
+    this.uniforms.uSnapSize!.value.set(grid.width, grid.height);
     this.uniforms.uSnap!.value = parts.vertexSnap ? 1 : 0;
     this.uniforms.uAffine!.value = parts.affine;
   }

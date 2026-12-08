@@ -140,7 +140,7 @@ describe('FaceMesh topology (detail)', () => {
     fm.setPosterise(true, 8);
     frame();
     expect(renders()).toBe(before + 2);
-    fm.setAtlasSize(256);
+    fm.setAtlasSize(128);
     frame();
     expect(renders()).toBe(before + 3);
     frame(); // nothing changed: no bake
