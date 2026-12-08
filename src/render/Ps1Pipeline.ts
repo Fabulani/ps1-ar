@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { effectiveFactor, lowResSize, type PsxParts } from '../psx/parts';
 import { levelsFor } from '../psx/ditherQuantise';
 import type { FrameSource } from '../input/FrameSource';
-import { coverFit } from './coverFit';
+import { coverFit, type VideoFit } from './coverFit';
+import { planSourceTexture } from './sourceTexture';
 import fullscreenVert from './shaders/fullscreen.vert.glsl?raw';
 import backgroundFrag from './shaders/background.frag.glsl?raw';
 import screenFrag from './shaders/screen.frag.glsl?raw';
@@ -26,10 +27,17 @@ import screenFrag from './shaders/screen.frag.glsl?raw';
  *    ends up on the canvas is not sRGB-encoded behind our back, and clear colours given as
  *    LinearSRGB RGB are written as-is.
  *  - Quantising therefore happens on the display-space bytes, exactly like the reference.
- *  Later milestones: meshes rendered into the target must also output display-space values
- *  (custom RawShaderMaterial, or colour chunks disabled); three's built-in materials render to a
- *  render target without sRGB encoding, which is what we want only if their colours are authored
- *  in display space.
+ *
+ * Later milestones (face mesh etc.) draw INTO the low-res target, so they live in display space too:
+ *  - The target's contents are display-space values. Whatever is drawn there must write
+ *    display-space colour straight to the fragment output.
+ *  - Use RawShaderMaterial / ShaderMaterial that outputs the colour as-is, with textures set to
+ *    NoColorSpace (so the GPU does not linearise them on sampling). Do not include three's
+ *    colorspace_fragment / tonemapping chunks.
+ *  - Built-in materials (MeshBasicMaterial & co.) are wrong here: a hex colour such as 0xff8040 is
+ *    converted to linear on assignment and, rendering into a render target, never re-encoded to sRGB,
+ *    so it comes out too dark (and sRGB-tagged maps are decoded to linear and also come out dark).
+ *  - Place geometry with `videoFit` / videoToNdc so it lines up with the camera background.
  */
 export class Ps1Pipeline {
   /** Render 3D content here; it is drawn into the low-res target after the background quad. */
@@ -45,6 +53,7 @@ export class Ps1Pipeline {
   private texture: THREE.Texture | null = null;
   private textureW = 0;
   private textureH = 0;
+  private _videoFit: VideoFit = { scale: { x: 1, y: 1 }, mirror: false };
   private readonly drawing = new THREE.Vector2();
   private readonly bgScene = new THREE.Scene();
   private readonly screenScene = new THREE.Scene();
@@ -116,14 +125,26 @@ export class Ps1Pipeline {
     return this._factor;
   }
 
+  /**
+   * How the source video is placed in the low-res target right now (cover-fit crop + mirror), as
+   * used by the background pass. Pair with videoToNdc to align meshes with the video. Updated each
+   * frame; read after render().
+   */
+  get videoFit(): Readonly<VideoFit> {
+    return this._videoFit;
+  }
+
   setParts(parts: PsxParts): void {
     this._parts = { ...parts };
     this.layout();
   }
 
   setSource(source: FrameSource): void {
+    if (source === this.source) return;
+    const previous = this.source;
     this.source = source;
     this.disposeTexture();
+    previous.dispose(); // stops camera tracks and removes the video element
   }
 
   /** Render one frame: pass 1 into the low-res target, pass 2 to the canvas. */
@@ -152,8 +173,10 @@ export class Ps1Pipeline {
     r.render(this.screenScene, this.quadCamera);
   }
 
+  /** Releases GPU resources and the current source (the pipeline owns it). */
   dispose(): void {
     this.disposeTexture();
+    this.source.dispose();
     this.target.dispose();
     this.bgMaterial.dispose();
     this.screenMaterial.dispose();
@@ -187,29 +210,38 @@ export class Ps1Pipeline {
     this.camera3d.updateProjectionMatrix();
   }
 
-  /** Make the source texture current and set pass-1 uniforms. Returns false if no frame is available yet. */
+  /** Make the source texture current and set pass-1 uniforms. Returns false if there is nothing to draw yet. */
   private updateSourceTexture(): boolean {
     const { width, height, element, dynamic, mirror } = this.source;
-    if (width <= 0 || height <= 0) return false;
-    if (!this.texture || this.textureW !== width || this.textureH !== height) {
-      // three cannot resize a texture after first use (rotation changes the video size): recreate.
+    const isVideo = element instanceof HTMLVideoElement;
+    const current = this.texture ? { width: this.textureW, height: this.textureH } : null;
+    const plan = planSourceTexture(width, height, isVideo, current);
+    if (plan === 'skip') return false;
+    // 'hold': the size momentarily reads 0; the last texture and uniforms stay as they were.
+    if (plan === 'hold') return true;
+
+    if (plan === 'create' || plan === 'recreate') {
       this.disposeTexture();
-      const tex = element instanceof HTMLVideoElement ? new THREE.VideoTexture(element) : new THREE.CanvasTexture(element);
+      const tex = isVideo ? new THREE.VideoTexture(element) : new THREE.CanvasTexture(element);
       tex.colorSpace = THREE.NoColorSpace; // raw display-space bytes, no sRGB decode on sampling
       tex.generateMipmaps = false;
       tex.minFilter = THREE.LinearFilter; // smooth camera downscale; the *low-res* target is what is nearest
       tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true; // upload now, so the first frame is not black
       this.texture = tex;
-      this.textureW = width;
-      this.textureH = height;
     } else if (dynamic) {
-      this.texture.needsUpdate = true; // VideoTexture refreshes itself per video frame
+      this.texture!.needsUpdate = true; // VideoTexture refreshes itself per video frame
     }
+    // Video textures are uploaded with texImage2D, so a changed video size (rotation) needs no new texture.
+    this.textureW = width;
+    this.textureH = height;
+
     const { uniforms } = this.bgMaterial;
     uniforms.tSource!.value = this.texture;
-    const fit = coverFit(width / height, this.lowResSize.x / this.lowResSize.y);
-    uniforms.uUvScale!.value.set(fit.x, fit.y);
+    const scale = coverFit(width / height, this.lowResSize.x / this.lowResSize.y);
+    uniforms.uUvScale!.value.set(scale.x, scale.y);
     uniforms.uMirror!.value = mirror ? 1 : 0;
+    this._videoFit = { scale, mirror };
     return true;
   }
 

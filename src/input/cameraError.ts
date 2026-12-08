@@ -1,4 +1,17 @@
-export type CameraErrorReason = 'denied' | 'no-camera' | 'busy' | 'unsupported' | 'timeout' | 'unknown';
+import type { CameraSource } from './CameraSource';
+
+export type CameraErrorReason =
+  | 'denied'
+  | 'no-camera'
+  | 'busy'
+  | 'unsupported'
+  /** No frame arrived within the start timeout. */
+  | 'timeout'
+  /** The video element reported an error. */
+  | 'videoError'
+  /** getUserMedia succeeded but play() was refused (autoplay policy): needs a tap. */
+  | 'playBlocked'
+  | 'unknown';
 
 export interface CameraErrorInfo {
   reason: CameraErrorReason;
@@ -14,15 +27,34 @@ export const CAMERA_CONSTRAINTS: MediaStreamConstraints = {
 
 export class CameraError extends Error {
   readonly reason: CameraErrorReason;
-  constructor(info: CameraErrorInfo, options?: ErrorOptions) {
+  /**
+   * For 'playBlocked': the already-open source. Call `play()` on it from a user gesture
+   * (a tap) to start it; call `dispose()` if it is abandoned.
+   */
+  readonly pending?: CameraSource;
+  constructor(info: CameraErrorInfo, options?: ErrorOptions & { pending?: CameraError['pending'] }) {
     super(info.message, options);
     this.name = 'CameraError';
     this.reason = info.reason;
+    if (options?.pending) this.pending = options.pending;
   }
 }
 
+/** The first camera frame did not arrive in time. */
+export function startTimeoutError(): Error {
+  return Object.assign(new Error('timed out waiting for the first camera frame'), { name: 'StartTimeoutError' });
+}
+
+/** The <video> element fired 'error'. */
+export function videoElementError(): Error {
+  return Object.assign(new Error('video element error'), { name: 'VideoElementError' });
+}
+
 /** Turn a getUserMedia / playback failure into a reason and a user-facing message. */
-export function describeCameraError(err: unknown, env: { hasMediaDevices?: boolean } = {}): CameraErrorInfo {
+export function describeCameraError(
+  err: unknown,
+  env: { hasMediaDevices?: boolean; /** 'play' when the failure came from video.play() rather than getUserMedia. */ stage?: 'play' } = {},
+): CameraErrorInfo {
   if (env.hasMediaDevices === false) {
     return {
       reason: 'unsupported',
@@ -30,7 +62,14 @@ export function describeCameraError(err: unknown, env: { hasMediaDevices?: boole
     };
   }
   const name = err instanceof Error ? err.name : '';
+  if (env.stage === 'play' && name === 'NotAllowedError') {
+    return { reason: 'playBlocked', message: 'The browser needs a tap before it will show the camera.' };
+  }
   switch (name) {
+    case 'StartTimeoutError':
+      return { reason: 'timeout', message: 'The camera did not deliver any video in time. Close other apps using it and retry.' };
+    case 'VideoElementError':
+      return { reason: 'videoError', message: 'The camera video could not be played. Retry, or reload the page.' };
     case 'NotAllowedError':
     case 'PermissionDeniedError':
     case 'SecurityError':

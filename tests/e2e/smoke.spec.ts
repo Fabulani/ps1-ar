@@ -33,3 +33,44 @@ test('controls: keyboard shortcuts switch presets and toggle parts', async ({ pa
   expect(await page.evaluate(() => window.__ps1!.parts)).toMatchObject({ rows: 450, colorLevels: 64 });
   await expect(page.locator('.lil-gui')).toBeVisible();
 });
+
+test.describe('rendering failures show an on-screen message instead of a blank page', () => {
+  test('WebGL2 unavailable', async ({ page }) => {
+    await page.addInitScript(() => {
+      const orig = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, type: string, ...rest: unknown[]) {
+        if (type === 'webgl2' || type === 'webgl') return null;
+        return (orig as (...a: unknown[]) => unknown).call(this, type, ...rest);
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    });
+    await page.goto('./?source=pattern');
+    const msg = page.locator('[data-testid="status"]');
+    await expect(msg).toBeVisible();
+    await expect(msg).toContainText(/WebGL2/);
+    expect(await page.evaluate(() => window.__ps1?.ready)).toBeFalsy();
+  });
+
+  test('shader program fails to link', async ({ page }) => {
+    await page.addInitScript(() => {
+      const orig = WebGL2RenderingContext.prototype.getProgramParameter;
+      WebGL2RenderingContext.prototype.getProgramParameter = function (program: WebGLProgram, pname: number) {
+        if (pname === 0x8b82) return false; // LINK_STATUS
+        return orig.call(this, program, pname);
+      };
+    });
+    await page.goto('./?source=pattern');
+    const msg = page.locator('[data-testid="status"]');
+    await expect(msg).toBeVisible();
+    await expect(msg).toContainText(/render|graphics/i);
+  });
+
+  test('a throwing GL call during rendering', async ({ page }) => {
+    await page.addInitScript(() => {
+      WebGL2RenderingContext.prototype.linkProgram = function () {
+        throw new Error('link exploded');
+      };
+    });
+    await page.goto('./?source=pattern');
+    await expect(page.locator('[data-testid="status"]')).toContainText(/render|graphics/i);
+  });
+});

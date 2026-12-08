@@ -1,10 +1,12 @@
 import './debug';
+import type { Ps1Debug } from './debug';
 import { parseConfig } from './config';
 import { CameraSource } from './input/CameraSource';
 import { CameraError, describeCameraError } from './input/cameraError';
 import type { FrameSource } from './input/FrameSource';
 import { PatternSource } from './input/PatternSource';
-import { createRenderer } from './render/createRenderer';
+import { createRenderer, WebGl2UnavailableError, type AppRenderer } from './render/createRenderer';
+import type { VideoFit } from './render/coverFit';
 import { Ps1Pipeline } from './render/Ps1Pipeline';
 import type { PsxParts } from './psx/parts';
 import { createControls } from './ui/Controls';
@@ -14,7 +16,21 @@ const canvas = document.getElementById('app');
 if (!(canvas instanceof HTMLCanvasElement)) throw new Error('#app canvas not found');
 
 const config = parseConfig(window.location.search);
-const app = createRenderer(canvas);
+/** ?mirror=1 mirrors the pattern source like the selfie camera (test hook for the mirror path). */
+const patternMirror = new URLSearchParams(window.location.search).get('mirror') === '1';
+
+const NO_WEBGL2_MESSAGE =
+  'This needs WebGL2, which this browser or device does not support. Try a current version of Safari, Chrome or Firefox.';
+const RENDER_ERROR_MESSAGE = 'A rendering error stopped the display (graphics problem). Reload the page to try again.';
+const reload = { label: 'Reload', run: () => window.location.reload() };
+
+let app: AppRenderer | null = null;
+try {
+  app = createRenderer(canvas);
+} catch (e) {
+  console.error(e);
+  showStatus(e instanceof WebGl2UnavailableError ? NO_WEBGL2_MESSAGE : RENDER_ERROR_MESSAGE, reload);
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let s = '';
@@ -23,24 +39,81 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 async function openSource(): Promise<FrameSource> {
-  return config.source === 'pattern' ? new PatternSource(config.pattern, config.grey) : CameraSource.create();
+  return config.source === 'pattern'
+    ? new PatternSource(config.pattern, config.grey, 640, 480, patternMirror)
+    : CameraSource.create();
 }
 
 async function start(): Promise<void> {
+  if (!app) return;
   hideStatus();
   let source: FrameSource;
   try {
     source = await openSource();
   } catch (e) {
-    const message = (e instanceof CameraError ? e : new CameraError(describeCameraError(e))).message;
-    showStatus(message, { label: 'Retry', run: () => void start() });
+    const err = e instanceof CameraError ? e : new CameraError(describeCameraError(e));
+    const pending = err.pending;
+    if (err.reason === 'playBlocked' && pending) {
+      // play() must run inside the tap's own event handler for the browser to allow it.
+      showStatus(err.message, {
+        label: 'Tap to start',
+        run: () => {
+          pending.play().then(
+            () => run(pending),
+            (playError: unknown) => {
+              pending.dispose();
+              showStatus(new CameraError(describeCameraError(playError)).message, { label: 'Retry', run: () => void start() });
+            },
+          );
+        },
+      });
+      return;
+    }
+    showStatus(err.message, { label: 'Retry', run: () => void start() });
     return;
   }
+  run(source);
+}
+
+function run(source: FrameSource): void {
+  if (!app) return;
+  const { renderer, webgl2 } = app;
+  hideStatus();
   if (source instanceof CameraSource) {
-    source.onEnded = () => showStatus('The camera stopped. Reload to try again.', { label: 'Reload', run: () => window.location.reload() });
+    source.onEnded = () => showStatus('The camera stopped. Reload to try again.', reload);
   }
 
-  const pipeline = new Ps1Pipeline(app.renderer, source, config.parts);
+  let pipeline: Ps1Pipeline;
+  let failed = false;
+  const fail = (e: unknown): void => {
+    if (failed) return;
+    failed = true;
+    console.error(e);
+    showStatus(RENDER_ERROR_MESSAGE, reload);
+    try {
+      pipeline?.dispose(); // also stops the camera
+    } catch {
+      /* already broken */
+    }
+  };
+  // three only logs shader compile/link errors; surface them to the user as well.
+  renderer.debug.onShaderError = (gl, program, vertexShader, fragmentShader) => {
+    fail(
+      new Error(
+        `shader error: program: ${gl.getProgramInfoLog(program) ?? ''} vertex: ${gl.getShaderInfoLog(vertexShader) ?? ''} fragment: ${gl.getShaderInfoLog(fragmentShader) ?? ''}`,
+      ),
+    );
+  };
+
+  try {
+    pipeline = new Ps1Pipeline(renderer, source, config.parts);
+    pipeline.render(performance.now()); // compiles the shaders now so failures show up before we claim to be ready
+  } catch (e) {
+    fail(e);
+    return;
+  }
+  if (failed) return;
+
   const controls = createControls({
     parts: config.parts,
     preset: config.presetName,
@@ -48,14 +121,20 @@ async function start(): Promise<void> {
   });
 
   const loop = (t: number) => {
-    pipeline.render(t);
+    if (failed) return;
+    try {
+      pipeline.render(t);
+    } catch (e) {
+      fail(e);
+      return;
+    }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
 
-  window.__ps1 = {
+  const debug: Ps1Debug & { readonly videoFit: VideoFit } = {
     ready: true,
-    webgl2: app.webgl2,
+    webgl2,
     source: config.source,
     get lowRes(): [number, number] {
       return [pipeline.lowResSize.x, pipeline.lowResSize.y];
@@ -66,12 +145,16 @@ async function start(): Promise<void> {
     get parts() {
       return { ...pipeline.parts };
     },
+    /** Current cover-fit / mirror of the background pass (see videoToNdc). */
+    get videoFit() {
+      return { scale: { ...pipeline.videoFit.scale }, mirror: pipeline.videoFit.mirror };
+    },
     setParts(p: Partial<PsxParts>) {
       controls.set({ ...pipeline.parts, ...p }, 'CUSTOM');
     },
     readPixels() {
       pipeline.render(performance.now());
-      const gl = app.renderer.getContext();
+      const gl = renderer.getContext();
       const w = gl.drawingBufferWidth;
       const h = gl.drawingBufferHeight;
       const buf = new Uint8Array(w * h * 4);
@@ -79,6 +162,7 @@ async function start(): Promise<void> {
       return { width: w, height: h, base64: bytesToBase64(buf) };
     },
   };
+  window.__ps1 = debug;
 }
 
 void start();

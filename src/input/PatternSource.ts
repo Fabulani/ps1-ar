@@ -11,7 +11,6 @@ export class PatternSource implements FrameSource {
   readonly kind = 'pattern' as const;
   readonly element: HTMLCanvasElement;
   readonly facing: Facing = 'none';
-  readonly mirror = false;
   readonly dynamic: boolean;
   private readonly ctx: CanvasRenderingContext2D;
   private drawnStatic = false;
@@ -21,6 +20,8 @@ export class PatternSource implements FrameSource {
     private readonly grey = 128,
     readonly width = 640,
     readonly height = 480,
+    /** Draw mirrored like the selfie camera (?mirror=1): lets tests cover the mirror path without a camera. */
+    readonly mirror = false,
   ) {
     this.element = document.createElement('canvas');
     this.element.width = width;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { describeCameraError, CAMERA_CONSTRAINTS } from './cameraError';
+import { describeCameraError, CAMERA_CONSTRAINTS, startTimeoutError, videoElementError } from './cameraError';
 
 const named = (name: string) => Object.assign(new Error(name), { name });
 
@@ -37,5 +37,19 @@ describe('describeCameraError', () => {
     for (const n of ['NotAllowedError', 'NotFoundError', 'NotReadableError', 'Other']) {
       expect(describeCameraError(named(n)).message.length).toBeGreaterThan(10);
     }
+  });
+  it('maps play() being blocked to playBlocked, not denied', () => {
+    expect(describeCameraError(named('NotAllowedError'), { stage: 'play' }).reason).toBe('playBlocked');
+    expect(describeCameraError(named('NotAllowedError')).reason).toBe('denied');
+  });
+  it('maps the start timeout to timeout', () => {
+    expect(describeCameraError(startTimeoutError(), { stage: 'play' }).reason).toBe('timeout');
+    expect(describeCameraError(startTimeoutError()).reason).toBe('timeout');
+  });
+  it('maps a video element error to videoError', () => {
+    expect(describeCameraError(videoElementError()).reason).toBe('videoError');
+  });
+  it('keeps other play() failures on their normal mapping', () => {
+    expect(describeCameraError(named('NotSupportedError'), { stage: 'play' }).reason).toBe('unknown');
   });
 });

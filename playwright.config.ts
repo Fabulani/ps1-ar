@@ -22,7 +22,7 @@ export default defineConfig({
     command: 'npm run build && npm run preview -- --strictPort',
     url: 'https://localhost:4173/ps1-ar/',
     ignoreHTTPSErrors: true,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false, // always serve a fresh build
     timeout: 120_000,
   },
 });
